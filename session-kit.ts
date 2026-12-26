@@ -121,8 +121,9 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     activeSessionFile = undefined;
   });
 
-  async function showSettings(ctx: ExtensionCommandContext): Promise<void> {
+  async function showSettings(ctx: ExtensionCommandContext): Promise<boolean> {
     const paths = pathsFor(ctx);
+    let ageChanged = false;
     while (true) {
       config = await readConfig(paths);
       const choice = await selectMenu(ctx, "Session kit · Settings", [
@@ -130,7 +131,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         { value: "zip-age", label: `Session age threshold: ${config.archiveAgeDays} day${config.archiveAgeDays === 1 ? "" : "s"}`, description: "Never archive sessions below this age (automatic or manual)" },
         { value: "Back", label: "Back" },
       ]);
-      if (!choice || choice === "Back") return;
+      if (!choice || choice === "Back") return ageChanged;
 
       if (choice === "auto-zip") {
         config = await updateConfig(paths, (current) => ({ ...current, autoArchive: !current.autoArchive }));
@@ -144,6 +145,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
           continue;
         }
         config = await updateConfig(paths, (current) => ({ ...current, archiveAgeDays: days }));
+        ageChanged = true;
         ctx.ui.notify(`Zip age set to ${days} day${days === 1 ? "" : "s"}.`, "info");
       }
     }
@@ -222,15 +224,19 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     return result.imported;
   }
 
+  async function countArchives(sessionDir: string | undefined): Promise<number> {
+    if (!sessionDir) return 0;
+    const entries = await fs.readdir(sessionDir, { withFileTypes: true }).catch(() => []);
+    return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl.zip")).length;
+  }
+
   async function showMainMenu(ctx: ExtensionCommandContext): Promise<void> {
     const paths = pathsFor(ctx);
+    const sessionDir = ctx.sessionManager.getSessionDir();
+    let archiveCount = await countArchives(sessionDir);
+    let configSnapshot = await readConfig(paths);
+    let oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), configSnapshot.archiveAgeDays, paths);
     while (true) {
-      config = await readConfig(paths);
-      const sessionDir = ctx.sessionManager.getSessionDir();
-      const archiveCount = sessionDir
-        ? (await fs.readdir(sessionDir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl.zip")).length
-        : 0;
-      const oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), config.archiveAgeDays, paths);
       const choice = await selectMenu(ctx, "Session kit", [
         { value: "settings", label: "Settings..." },
         { value: "import", label: "Import sessions..." },
@@ -240,9 +246,17 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       if (!choice) return;
 
       if (choice === "settings") {
-        await showSettings(ctx);
+        const ageChanged = await showSettings(ctx);
+        if (ageChanged) {
+          configSnapshot = await readConfig(paths);
+          oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), configSnapshot.archiveAgeDays, paths);
+        }
       } else if (choice === "import") {
-        await showImportMenu(ctx);
+        const imported = await showImportMenu(ctx);
+        if (imported > 0) {
+          configSnapshot = await readConfig(paths);
+          oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), configSnapshot.archiveAgeDays, paths);
+        }
       } else if (choice === "unzip") {
         if (!sessionDir) {
           ctx.ui.notify("No persistent session directory is active.", "warning");
@@ -254,22 +268,30 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
           );
           const unpacked = outcome.value;
           ctx.ui.notify(unpacked ? `Unzipped ${unpacked} session${unpacked === 1 ? "" : "s"}.` : "No sessions needed unpacking.", "info");
+          if (unpacked > 0) {
+            configSnapshot = await readConfig(paths);
+            oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), configSnapshot.archiveAgeDays, paths);
+          }
         }
       } else if (choice === "zip") {
         if (running) {
           ctx.ui.notify("Archiving is already in progress.", "warning");
           continue;
         }
+        configSnapshot = await readConfig(paths);
+        config = configSnapshot;
         await runWithProgress(
           ctx,
           "Zipping old sessions",
           (update, signal) => runArchive(ctx, true, update, () => !signal.cancelled),
           true,
         );
+        archiveCount = await countArchives(sessionDir);
+        configSnapshot = await readConfig(paths);
+        oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), configSnapshot.archiveAgeDays, paths);
       }
     }
   }
-
 
   pi.registerCommand("session-kit", {
     description: "Configure automatic archiving of old Pi sessions",

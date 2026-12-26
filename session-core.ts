@@ -113,14 +113,11 @@ export async function findSessionFiles(directory: string): Promise<string[]> {
     return files;
   }
 
+  const nested = entries.filter((entry) => entry.isDirectory()).map((entry) => findSessionFiles(join(directory, entry.name)));
   for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...await findSessionFiles(path));
-    } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-      files.push(path);
-    }
+    if (entry.isFile() && entry.name.endsWith(".jsonl")) files.push(join(directory, entry.name));
   }
+  for (const found of await Promise.all(nested)) files.push(...found);
   return files;
 }
 
