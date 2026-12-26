@@ -70,27 +70,29 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     ctx: ExtensionContext,
     report = false,
     onProgress?: (completed: number, total: number) => void,
-    expectedGeneration?: number,
+    shouldContinue: () => boolean = () => true,
   ): Promise<boolean> => {
-    if (!config.autoArchive || running) return false;
+    if (running) return false;
     running = true;
     try {
-      const generation = expectedGeneration ?? lifecycleGeneration;
       const result = await archiveOldSessions(
         activeSessionFile ?? ctx.sessionManager.getSessionFile(),
         config.archiveAgeDays,
         onProgress,
-        () => generation === lifecycleGeneration,
+        shouldContinue,
         pathsFor(ctx),
       );
-      if (report && !result.cancelled) {
-        ctx.ui.notify(result.archived ? `Zipped ${result.archived} old session${result.archived === 1 ? "" : "s"}.` : "No old sessions to zip.", "info");
+      if (report) {
+        if (result.cancelled) {
+          ctx.ui.notify("Archiving cancelled.", "warning");
+        } else {
+          ctx.ui.notify(result.archived ? `Zipped ${result.archived} old session${result.archived === 1 ? "" : "s"}.` : "No old sessions to zip.", "info");
+        }
       }
-      if (result.cancelled) return false;
+      return !result.cancelled;
     } finally {
       running = false;
     }
-    return true;
   };
 
   pi.on("session_start", (_event, ctx) => {
@@ -107,7 +109,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       config = await readConfig(pathsFor(ctx));
       if (!config.autoArchive || Date.now() - (config.lastArchiveAt ?? 0) < 24 * 60 * 60 * 1000) return;
 
-      if (!await runArchive(ctx, false, undefined, sessionGeneration)) return;
+      if (!await runArchive(ctx, false, undefined, () => sessionGeneration === lifecycleGeneration)) return;
       await updateConfig(pathsFor(ctx), (current) => ({ ...current, lastArchiveAt: Date.now() }));
     })().catch((error) => {
       console.warn(`[session-kit] startup archive failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -147,8 +149,16 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     }
   }
 
-  async function runWithProgress<T>(ctx: ExtensionCommandContext, title: string, operation: (update: (completed: number, total: number) => void) => Promise<T>): Promise<T> {
-    if (ctx.mode !== "tui") return operation(() => undefined);
+  type CancelSignal = { cancelled: boolean };
+
+  async function runWithProgress<T>(
+    ctx: ExtensionCommandContext,
+    title: string,
+    operation: (update: (completed: number, total: number) => void, signal: CancelSignal) => Promise<T>,
+    cancelable = false,
+  ): Promise<{ value: T; cancelled: boolean }> {
+    const signal: CancelSignal = { cancelled: false };
+    if (ctx.mode !== "tui") return { value: await operation(() => undefined, signal), cancelled: false };
     let result!: T;
     let failure: unknown;
     await ctx.ui.custom<void>((tui, theme, _kb, done) => {
@@ -163,17 +173,28 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         text.setText(theme.fg("accent", `${title}\n[${bar}] ${completed}/${total}`));
         tui.requestRender();
       };
-      void operation(update).then(
+      void operation(update, signal).then(
         (value) => { result = value; done(); },
         (error) => { failure = error; done(); },
       );
-      return container;
+      return {
+        render: (width: number) => container.render(width),
+        invalidate: () => container.invalidate(),
+        handleInput: (data: string) => {
+          if (!cancelable || signal.cancelled) return;
+          if (data === "\x1b" || data === "escape") {
+            signal.cancelled = true;
+            text.setText(theme.fg("warning", `${title}\nCancelling...`));
+            tui.requestRender();
+          }
+        },
+      };
     });
     if (failure) throw failure;
-    return result;
+    return { value: result, cancelled: signal.cancelled };
   }
 
-  async function showImportMenu(ctx: ExtensionCommandContext): Promise<void> {
+  async function showImportMenu(ctx: ExtensionCommandContext): Promise<number> {
     const paths = pathsFor(ctx);
     const claudeCount = (await findSessionFiles(paths.claudeDir)).length;
     const codexCount = (await findSessionFiles(paths.codexDir)).length;
@@ -182,11 +203,23 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       { value: "codex", label: `Import Codex sessions (${codexCount})` },
       { value: "Back", label: "Back" },
     ]);
-    if (!choice || choice === "Back") return;
+    if (!choice || choice === "Back") return 0;
 
     const source = choice === "claude" ? "claude" : "codex";
-    const result = await runWithProgress(ctx, `Importing ${source} sessions`, (update) => importExternalSessions(source, update, paths));
-    ctx.ui.notify(`Imported ${result.imported} ${source} session${result.imported === 1 ? "" : "s"}.`, "info");
+    const outcome = await runWithProgress(
+      ctx,
+      `Importing ${source} sessions`,
+      (update, signal) => importExternalSessions(source, update, paths, () => !signal.cancelled),
+      true,
+    );
+    const result = outcome.value;
+    const noun = `session${result.imported === 1 ? "" : "s"}`;
+    if (outcome.cancelled) {
+      ctx.ui.notify(`Import cancelled. Imported ${result.imported} ${source} ${noun}.`, "warning");
+    } else {
+      ctx.ui.notify(`Imported ${result.imported} ${source} ${noun}.`, "info");
+    }
+    return result.imported;
   }
 
   async function showMainMenu(ctx: ExtensionCommandContext): Promise<void> {
@@ -214,7 +247,12 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         if (!sessionDir) {
           ctx.ui.notify("No persistent session directory is active.", "warning");
         } else {
-          const unpacked = await runWithProgress(ctx, "Unzipping sessions", (update) => unpackSessions(sessionDir, update));
+          const outcome = await runWithProgress(
+            ctx,
+            "Unzipping sessions",
+            (update) => unpackSessions(sessionDir, update),
+          );
+          const unpacked = outcome.value;
           ctx.ui.notify(unpacked ? `Unzipped ${unpacked} session${unpacked === 1 ? "" : "s"}.` : "No sessions needed unpacking.", "info");
         }
       } else if (choice === "zip") {
@@ -222,13 +260,16 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
           ctx.ui.notify("Archiving is already in progress.", "warning");
           continue;
         }
-        const previous = config.autoArchive;
-        config.autoArchive = true;
-        await runWithProgress(ctx, "Zipping old sessions", (update) => runArchive(ctx, true, update));
-        config.autoArchive = previous;
+        await runWithProgress(
+          ctx,
+          "Zipping old sessions",
+          (update, signal) => runArchive(ctx, true, update, () => !signal.cancelled),
+          true,
+        );
       }
     }
   }
+
 
   pi.registerCommand("session-kit", {
     description: "Configure automatic archiving of old Pi sessions",
