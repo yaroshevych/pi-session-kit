@@ -19,6 +19,25 @@ export type SessionKitPaths = {
 
 export const defaultConfig: Config = { autoArchive: false, archiveAgeDays: DEFAULT_ARCHIVE_AGE_DAYS };
 
+const warned = new Set<string>();
+let tempCounter = 0;
+const configQueues = new Map<string, Promise<unknown>>();
+
+function warnOnce(key: string, message: string): void {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(message);
+}
+
+function queueConfigWrite<T>(configFile: string, action: () => Promise<T>): Promise<T> {
+  const previous = configQueues.get(configFile) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(action);
+  configQueues.set(configFile, next);
+  return next.finally(() => {
+    if (configQueues.get(configFile) === next) configQueues.delete(configFile);
+  });
+}
+
 export function kitPaths(home = homedir(), env: Record<string, string | undefined> = process.env): SessionKitPaths {
   const agentDir = env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
   const sessionDir = env.PI_CODING_AGENT_SESSION_DIR?.trim() || join(agentDir, "sessions");
@@ -33,8 +52,18 @@ export function kitPaths(home = homedir(), env: Record<string, string | undefine
 }
 
 export async function readConfig(paths: SessionKitPaths = kitPaths()): Promise<Config> {
+  let raw: string;
   try {
-    const parsed = JSON.parse(await fs.readFile(paths.configFile, "utf8")) as Partial<Config>;
+    raw = await fs.readFile(paths.configFile, "utf8");
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code !== "ENOENT") {
+      warnOnce(`config-read:${paths.configFile}`, `[session-kit] could not read config ${paths.configFile}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { ...defaultConfig };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<Config>;
     const archiveAgeDays = typeof parsed.archiveAgeDays === "number" && Number.isFinite(parsed.archiveAgeDays)
       ? Math.max(1, Math.min(3650, Math.floor(parsed.archiveAgeDays)))
       : DEFAULT_ARCHIVE_AGE_DAYS;
@@ -42,16 +71,33 @@ export async function readConfig(paths: SessionKitPaths = kitPaths()): Promise<C
       ? parsed.lastArchiveAt
       : undefined;
     return { autoArchive: parsed.autoArchive === true, archiveAgeDays, lastArchiveAt };
-  } catch {
+  } catch (error) {
+    warnOnce(`config-parse:${paths.configFile}`, `[session-kit] ignored invalid config ${paths.configFile}: ${error instanceof Error ? error.message : String(error)}`);
     return { ...defaultConfig };
   }
 }
 
-export async function writeConfig(config: Config, paths: SessionKitPaths = kitPaths()): Promise<void> {
+async function writeConfigFile(config: Config, paths: SessionKitPaths): Promise<void> {
   await fs.mkdir(paths.agentDir, { recursive: true });
-  const temporary = `${paths.configFile}.${process.pid}.tmp`;
+  const temporary = `${paths.configFile}.${process.pid}.${++tempCounter}.tmp`;
   await fs.writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   await fs.rename(temporary, paths.configFile);
+}
+
+export function writeConfig(config: Config, paths: SessionKitPaths = kitPaths()): Promise<void> {
+  return queueConfigWrite(paths.configFile, () => writeConfigFile(config, paths));
+}
+
+export function updateConfig(
+  paths: SessionKitPaths,
+  mutate: (current: Config) => Config,
+): Promise<Config> {
+  return queueConfigWrite(paths.configFile, async () => {
+    const current = await readConfig(paths);
+    const next = mutate(current);
+    await writeConfigFile(next, paths);
+    return next;
+  });
 }
 
 export async function findSessionFiles(directory: string): Promise<string[]> {
@@ -59,7 +105,11 @@ export async function findSessionFiles(directory: string): Promise<string[]> {
   let entries;
   try {
     entries = await fs.readdir(directory, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code !== "ENOENT") {
+      warnOnce(`readdir:${directory}`, `[session-kit] could not read session folder ${directory}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     return files;
   }
 

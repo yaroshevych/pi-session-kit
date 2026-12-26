@@ -11,7 +11,7 @@ import {
   readConfig,
   sessionDirectoryForCwd,
   unpackSessions,
-  writeConfig,
+  updateConfig,
   type Config,
   type SessionKitPaths,
 } from "./session-core.ts";
@@ -108,8 +108,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       if (!config.autoArchive || Date.now() - (config.lastArchiveAt ?? 0) < 24 * 60 * 60 * 1000) return;
 
       if (!await runArchive(ctx, false, undefined, sessionGeneration)) return;
-      config.lastArchiveAt = Date.now();
-      await writeConfig(config, pathsFor(ctx));
+      await updateConfig(pathsFor(ctx), (current) => ({ ...current, lastArchiveAt: Date.now() }));
     })().catch((error) => {
       console.warn(`[session-kit] startup archive failed: ${error instanceof Error ? error.message : String(error)}`);
     });
@@ -132,8 +131,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       if (!choice || choice === "Back") return;
 
       if (choice === "auto-zip") {
-        config.autoArchive = !config.autoArchive;
-        await writeConfig(config, paths);
+        config = await updateConfig(paths, (current) => ({ ...current, autoArchive: !current.autoArchive }));
         ctx.ui.notify(`Auto-zip turned ${config.autoArchive ? "on" : "off"}.`, "info");
       } else if (choice === "zip-age") {
         const value = await ctx.ui.input("Auto-zip threshold", "Enter 1–3650 days");
@@ -143,8 +141,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
           ctx.ui.notify("Zip age must be a whole number from 1 to 3650.", "error");
           continue;
         }
-        config.archiveAgeDays = days;
-        await writeConfig(config, paths);
+        config = await updateConfig(paths, (current) => ({ ...current, archiveAgeDays: days }));
         ctx.ui.notify(`Zip age set to ${days} day${days === 1 ? "" : "s"}.`, "info");
       }
     }

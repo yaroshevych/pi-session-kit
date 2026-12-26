@@ -167,5 +167,26 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
         && await sandbox.exists(recent)
         && typeof config.lastArchiveAt === "number";
     }, "startup auto-archive to finish");
+    const afterArchive = await readConfig(sandbox.paths);
+
+    const promptResponse = pi.prompt("/session-kit");
+    const menu = await pi.waitForSelect("Session kit");
+    pi.respond(menu.id, { value: "Settings..." });
+    const settings = await pi.waitForSelect("Session kit · Settings");
+    assert.ok(settings.options?.includes("Archive sessions automatically: ON"));
+    pi.respond(settings.id, { value: "Archive sessions automatically: ON" });
+    const notification = await pi.waitForNotification("Auto-zip turned off.");
+    assert.equal(notification.notifyType, "info");
+    const settingsAgain = await pi.waitForSelect("Session kit · Settings");
+    assert.ok(settingsAgain.options?.includes("Archive sessions automatically: OFF"));
+    pi.respond(settingsAgain.id, { value: "Back" });
+    const menuAgain = await pi.waitForSelect("Session kit");
+    pi.respond(menuAgain.id, { cancelled: true });
+    await promptResponse;
+    await pi.close();
+
+    const updated = await readConfig(sandbox.paths);
+    assert.equal(updated.autoArchive, false);
+    assert.equal(updated.lastArchiveAt, afterArchive.lastArchiveAt);
   });
 });

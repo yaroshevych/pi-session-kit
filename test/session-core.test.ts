@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   DEFAULT_ARCHIVE_AGE_DAYS,
@@ -14,6 +14,7 @@ import {
   sessionDirectoryForCwd,
   textFromContent,
   unpackSessions,
+  updateConfig,
   writeConfig,
 } from "../session-core.ts";
 import { createSandbox, type Sandbox } from "./sandbox.ts";
@@ -231,5 +232,54 @@ describe("session-core with a synthetic home", () => {
     await mkdir(sandbox.paths.sessionDir, { recursive: true });
     await writeFile(join(sandbox.paths.sessionDir, "broken.jsonl.zip"), "not a zip");
     assert.equal(await unpackSessions(sandbox.paths.sessionDir), 0);
+  });
+
+  it("serializes concurrent config updates without losing changes", async () => {
+    await writeConfig({ autoArchive: false, archiveAgeDays: 7 }, sandbox.paths);
+    await Promise.all([
+      updateConfig(sandbox.paths, (current) => ({ ...current, autoArchive: true })),
+      updateConfig(sandbox.paths, (current) => ({ ...current, lastArchiveAt: 999 })),
+    ]);
+    assert.deepEqual(await readConfig(sandbox.paths), {
+      autoArchive: true,
+      archiveAgeDays: 7,
+      lastArchiveAt: 999,
+    });
+  });
+
+  it("warns once about an invalid config file", async () => {
+    await writeFile(sandbox.paths.configFile, "{broken");
+    const warnings: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+    try {
+      await readConfig(sandbox.paths);
+      await readConfig(sandbox.paths);
+    } finally {
+      console.warn = original;
+    }
+    assert.equal(warnings.length, 1);
+  });
+
+  it("warns once about an unreadable session folder", async (t) => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) {
+      t.skip("root can read mode 000");
+      return;
+    }
+    const locked = join(sandbox.root, "locked");
+    await mkdir(locked);
+    await writeFile(join(locked, "x.jsonl"), "{}\n");
+    await chmod(locked, 0o000);
+    const warnings: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+    try {
+      await findSessionFiles(locked);
+      await findSessionFiles(locked);
+    } finally {
+      console.warn = original;
+      await chmod(locked, 0o755);
+    }
+    assert.equal(warnings.length, 1);
   });
 });
