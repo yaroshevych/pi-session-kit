@@ -172,9 +172,11 @@ describe("session-core with a synthetic home", () => {
     const updates: Array<[number, number]> = [];
     const result = await importExternalSessions("claude", (done, total) => updates.push([done, total]), sandbox.paths);
     assert.equal(result.imported, 2);
+    assert.equal(result.cancelled, false);
     assert.deepEqual(updates, [[0, 2], [1, 2], [2, 2]]);
     const second = await importExternalSessions("claude", undefined, sandbox.paths);
     assert.equal(second.imported, 0);
+    assert.equal(second.cancelled, false);
   });
 
   it("counts old sessions and skips current, recent, and archived ones", async () => {
@@ -224,10 +226,14 @@ describe("session-core with a synthetic home", () => {
     assert.equal(await sandbox.exists(`${old}.zip`), true);
 
     const projectDir = sandbox.sessionDirFor("/work/demo");
-    assert.equal(await unpackSessions(projectDir), 1);
+    const updates: Array<[number, number]> = [];
+    assert.equal(await unpackSessions(projectDir, (done, total) => updates.push([done, total])), 1);
+    assert.deepEqual(updates, [[0, 1], [1, 1]]);
     assert.equal(await sandbox.read(old), "{\"type\":\"session\"}\n");
     assert.equal(await sandbox.exists(`${old}.zip`), true);
-    assert.equal(await unpackSessions(projectDir), 0);
+    const secondUpdates: Array<[number, number]> = [];
+    assert.equal(await unpackSessions(projectDir, (done, total) => secondUpdates.push([done, total])), 0);
+    assert.deepEqual(secondUpdates, [[0, 0]]);
   });
 
   it("ignores broken archives when restoring", async () => {
@@ -341,5 +347,48 @@ describe("session-core with a synthetic home", () => {
       await chmod(locked, 0o755);
     }
     assert.equal(warnings.length, 1);
+  });
+
+  it("reports archive progress only for eligible sessions", async () => {
+    await sandbox.writePiSession({ cwd: "/work/demo", name: "old1.jsonl", mtime: daysAgo(10) });
+    await sandbox.writePiSession({ cwd: "/work/demo", name: "old2.jsonl", mtime: daysAgo(10) });
+    await sandbox.writePiSession({ cwd: "/work/demo", name: "recent.jsonl", mtime: daysAgo(1) });
+    const already = await sandbox.writePiSession({ cwd: "/work/demo", name: "done.jsonl", mtime: daysAgo(10) });
+    await writeFile(`${already}.zip`, "existing");
+    const current = await sandbox.writePiSession({ cwd: "/work/demo", name: "current.jsonl", mtime: daysAgo(10) });
+
+    const updates: Array<[number, number]> = [];
+    const result = await archiveOldSessions(current, 7, (done, total) => updates.push([done, total]), undefined, sandbox.paths, NOW);
+    assert.deepEqual(result, { archived: 2, cancelled: false });
+    assert.deepEqual(updates, [[0, 2], [1, 2], [2, 2]]);
+  });
+
+  it("cancels an archive between files", async () => {
+    await sandbox.writePiSession({ cwd: "/work/demo", name: "one.jsonl", mtime: daysAgo(10) });
+    await sandbox.writePiSession({ cwd: "/work/demo", name: "two.jsonl", mtime: daysAgo(10) });
+    const updates: Array<[number, number]> = [];
+    let checks = 0;
+    const result = await archiveOldSessions(
+      undefined,
+      7,
+      (done, total) => updates.push([done, total]),
+      () => ++checks <= 1,
+      sandbox.paths,
+      NOW,
+    );
+    assert.deepEqual(result, { archived: 1, cancelled: true });
+    assert.deepEqual(updates, [[0, 2], [1, 2]]);
+    const files = await sandbox.list(sandbox.sessionDirFor("/work/demo"));
+    assert.equal(files.filter((name) => name.endsWith(".jsonl")).length, 1);
+    assert.equal(files.filter((name) => name.endsWith(".jsonl.zip")).length, 1);
+  });
+
+  it("stops importing when cancelled", async () => {
+    await sandbox.writeClaudeSession({ cwd: "/work/a", name: "a.jsonl" });
+    await sandbox.writeClaudeSession({ cwd: "/work/b", name: "b.jsonl" });
+    let checks = 0;
+    const result = await importExternalSessions("claude", undefined, sandbox.paths, () => ++checks <= 1);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.imported, 1);
   });
 });

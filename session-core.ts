@@ -265,12 +265,14 @@ export async function importExternalSessions(
   sourceType: "claude" | "codex",
   onProgress?: (completed: number, total: number) => void,
   paths: SessionKitPaths = kitPaths(),
-): Promise<{ imported: number; files: string[] }> {
+  shouldContinue: () => boolean = () => true,
+): Promise<{ imported: number; files: string[]; cancelled: boolean }> {
   const root = sourceType === "claude" ? paths.claudeDir : paths.codexDir;
   const files = await findSessionFiles(root);
   const imported: string[] = [];
   onProgress?.(0, files.length);
   for (let index = 0; index < files.length; index++) {
+    if (!shouldContinue()) return { imported: imported.length, files: imported, cancelled: true };
     const file = files[index];
     try {
       const destination = await convertExternalSession(file, sourceType, paths);
@@ -280,33 +282,61 @@ export async function importExternalSessions(
     }
     onProgress?.(index + 1, files.length);
   }
-  return { imported: imported.length, files: imported };
+  return { imported: imported.length, files: imported, cancelled: false };
 }
 
 export async function unpackSessions(sessionDir: string, onProgress?: (completed: number, total: number) => void): Promise<number> {
   const archives = (await fs.readdir(sessionDir, { withFileTypes: true }).catch(() => []))
     .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl.zip"))
     .map((entry) => join(sessionDir, entry.name));
+  const pending: string[] = [];
+  for (const archive of archives) {
+    try {
+      await fs.access(archive.slice(0, -4));
+    } catch {
+      pending.push(archive);
+    }
+  }
   let unpacked = 0;
-  onProgress?.(0, archives.length);
+  onProgress?.(0, pending.length);
 
-  for (let index = 0; index < archives.length; index++) {
-    const archive = archives[index];
+  for (let index = 0; index < pending.length; index++) {
+    const archive = pending[index];
     const target = archive.slice(0, -4);
     try {
-      await fs.access(target);
-    } catch {
-      try {
-        await unzipFile(archive, sessionDir);
-        // unzip -n leaves an existing target untouched.
-        try { await fs.access(target); unpacked++; } catch { /* no session in archive */ }
-      } catch (error) {
-        console.warn(`[session-kit] unpack failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      await unzipFile(archive, sessionDir);
+      // unzip -n leaves an existing target untouched.
+      try { await fs.access(target); unpacked++; } catch { /* no session in archive */ }
+    } catch (error) {
+      console.warn(`[session-kit] unpack failed: ${error instanceof Error ? error.message : String(error)}`);
     }
-    onProgress?.(index + 1, archives.length);
+    onProgress?.(index + 1, pending.length);
   }
   return unpacked;
+}
+
+export async function findArchivableSessions(
+  currentSession: string | undefined,
+  archiveAgeDays: number,
+  paths: SessionKitPaths = kitPaths(),
+  now = Date.now(),
+): Promise<string[]> {
+  const cutoff = now - archiveAgeDays * 24 * 60 * 60 * 1000;
+  const current = currentSession ? resolve(currentSession) : undefined;
+  const files = await findSessionFiles(paths.sessionDir);
+  const eligible: string[] = [];
+  for (const file of files) {
+    if (current && resolve(file) === current) continue;
+    try {
+      const stat = await fs.stat(file);
+      if (stat.mtimeMs > cutoff) continue;
+      if (await fs.access(`${file}.zip`).then(() => true).catch(() => false)) continue;
+      eligible.push(file);
+    } catch {
+      // Ignore files that disappear during scanning.
+    }
+  }
+  return eligible;
 }
 
 export async function countOldSessions(
@@ -315,19 +345,7 @@ export async function countOldSessions(
   paths: SessionKitPaths = kitPaths(),
   now = Date.now(),
 ): Promise<number> {
-  const cutoff = now - archiveAgeDays * 24 * 60 * 60 * 1000;
-  const files = await findSessionFiles(paths.sessionDir);
-  let count = 0;
-  for (const file of files) {
-    if (currentSession && file === currentSession) continue;
-    try {
-      const stat = await fs.stat(file);
-      if (stat.mtimeMs <= cutoff && !(await fs.access(`${file}.zip`).then(() => true).catch(() => false))) count++;
-    } catch {
-      // Ignore files that disappear during scanning.
-    }
-  }
-  return count;
+  return (await findArchivableSessions(currentSession, archiveAgeDays, paths, now)).length;
 }
 
 export async function archiveOldSessions(
@@ -338,36 +356,22 @@ export async function archiveOldSessions(
   paths: SessionKitPaths = kitPaths(),
   now = Date.now(),
 ): Promise<{ archived: number; cancelled: boolean }> {
-  const cutoff = now - archiveAgeDays * 24 * 60 * 60 * 1000;
-  const files = await findSessionFiles(paths.sessionDir);
+  const files = await findArchivableSessions(currentSession, archiveAgeDays, paths, now);
   let archived = 0;
   onProgress?.(0, files.length);
 
   for (let index = 0; index < files.length; index++) {
     if (!shouldContinue()) return { archived, cancelled: true };
     const file = files[index];
-    if (currentSession && file === currentSession) {
-      onProgress?.(index + 1, files.length);
-      continue;
-    }
-
     try {
-      const stat = await fs.stat(file);
-      if (stat.mtimeMs > cutoff) {
-        onProgress?.(index + 1, files.length);
-        continue;
-      }
-
-      const archive = `${file}.zip`;
       try {
-        await fs.access(archive);
-        // Do not overwrite an existing archive or remove its source.
+        await fs.access(`${file}.zip`);
+        // Do not overwrite an archive created after the scan.
         onProgress?.(index + 1, files.length);
         continue;
       } catch {
         // The archive does not exist; continue.
       }
-
       await zipFile(file);
       await fs.unlink(file);
       archived++;
