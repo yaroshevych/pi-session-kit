@@ -23,10 +23,14 @@
   ],
   "files": [
     "session-kit.ts",
+    "session-core.ts",
     "README.md",
     "LICENSE",
     "package.json"
   ],
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
