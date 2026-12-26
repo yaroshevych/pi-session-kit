@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join, basename, resolve } from "node:path";
+import { join, basename, resolve, relative, sep, isAbsolute } from "node:path";
 
 export const DEFAULT_ARCHIVE_AGE_DAYS = 7;
 
@@ -189,6 +189,14 @@ export function piSessionJsonl(source: string, cwd: string, timestamp: string, m
   return [header, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n";
 }
 
+function cwdFromClaudeProject(file: string, paths: SessionKitPaths): string | undefined {
+  const rel = relative(paths.claudeDir, file);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+  const projectDir = rel.split(sep)[0];
+  if (!projectDir.startsWith("-")) return undefined;
+  return projectDir.replace(/-/g, "/");
+}
+
 export async function convertExternalSession(
   file: string,
   sourceType: "claude" | "codex",
@@ -197,7 +205,7 @@ export async function convertExternalSession(
   const raw = await fs.readFile(file, "utf8");
   const sourceStat = await fs.stat(file);
   const messages: Array<{ role: "user" | "assistant"; text: string; timestamp: string }> = [];
-  let cwd = process.cwd();
+  let cwd: string | undefined;
   let firstTimestamp = new Date(sourceStat.mtimeMs).toISOString();
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
@@ -225,17 +233,27 @@ export async function convertExternalSession(
     }
   }
   if (messages.length === 0) return undefined;
+  if (!cwd && sourceType === "claude") cwd = cwdFromClaudeProject(file, paths);
+  if (!cwd) {
+    warnOnce(`no-cwd:${file}`, `[session-kit] import skipped: no working directory in ${file}`);
+    return undefined;
+  }
   const destinationDir = sessionDirectoryForCwd(cwd, paths);
   await fs.mkdir(destinationDir, { recursive: true });
-  const name = `${sourceType}-${basename(file).replace(/[^a-zA-Z0-9._-]/g, "-")}`;
-  const destination = join(destinationDir, name.endsWith(".jsonl") ? name : `${name}.jsonl`);
-  try {
-    await fs.access(destination);
-    // Existing imports may predate timestamp preservation; refresh their mtime.
-    await fs.utimes(destination, sourceStat.atime, sourceStat.mtime);
-    return undefined;
-  } catch {
-    // New file.
+  const base = basename(file).replace(/[^a-zA-Z0-9._-]/g, "-");
+  const stem = base.endsWith(".jsonl") ? base.slice(0, -".jsonl".length) : base;
+  const sourceHash = createHash("sha1").update(resolve(file)).digest("hex").slice(0, 8);
+  const destination = join(destinationDir, `${sourceType}-${stem}-${sourceHash}.jsonl`);
+  const legacyDestination = join(destinationDir, `${sourceType}-${base.endsWith(".jsonl") ? base : `${base}.jsonl`}`);
+  for (const existing of [destination, legacyDestination]) {
+    try {
+      await fs.access(existing);
+      // Existing imports may predate timestamp preservation; refresh their mtime.
+      await fs.utimes(existing, sourceStat.atime, sourceStat.mtime);
+      return undefined;
+    } catch {
+      // This candidate does not exist.
+    }
   }
   await fs.writeFile(destination, piSessionJsonl(file, cwd, firstTimestamp, messages), { mode: 0o600 });
   // Preserve source modification time so imported sessions remain archiveable.

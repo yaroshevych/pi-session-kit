@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   DEFAULT_ARCHIVE_AGE_DAYS,
   archiveOldSessions,
@@ -131,7 +131,8 @@ describe("session-core with a synthetic home", () => {
 
     const destination = await convertExternalSession(source, "claude", sandbox.paths);
     assert.ok(destination);
-    assert.equal(destination, join(sandbox.sessionDirFor("/work/demo"), "claude-claude-session.jsonl"));
+    assert.equal(dirname(destination), sandbox.sessionDirFor("/work/demo"));
+    assert.match(destination, /claude-claude-session-[0-9a-f]{8}\.jsonl$/);
 
     const entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.equal(entries[0].cwd, "/work/demo");
@@ -149,7 +150,8 @@ describe("session-core with a synthetic home", () => {
     const source = await sandbox.writeCodexSession({ cwd: "/work/codex", name: "rollout.jsonl", mtime: daysAgo(3) });
     const destination = await convertExternalSession(source, "codex", sandbox.paths);
     assert.ok(destination);
-    assert.equal(destination, join(sandbox.sessionDirFor("/work/codex"), "codex-rollout.jsonl"));
+    assert.equal(dirname(destination), sandbox.sessionDirFor("/work/codex"));
+    assert.match(destination, /codex-rollout-[0-9a-f]{8}\.jsonl$/);
     const entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.equal(entries[0].cwd, "/work/codex");
     assert.deepEqual(entries.slice(1).map((entry) => entry.message.content), [
@@ -232,6 +234,64 @@ describe("session-core with a synthetic home", () => {
     await mkdir(sandbox.paths.sessionDir, { recursive: true });
     await writeFile(join(sandbox.paths.sessionDir, "broken.jsonl.zip"), "not a zip");
     assert.equal(await unpackSessions(sandbox.paths.sessionDir), 0);
+  });
+
+  it("imports a Claude session without cwd using its project folder name", async () => {
+    const source = await sandbox.writeClaudeSession({
+      cwd: "/work/demo",
+      name: "no-cwd.jsonl",
+      lines: [
+        { type: "user", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "hello" } },
+      ],
+    });
+    const destination = await convertExternalSession(source, "claude", sandbox.paths);
+    assert.ok(destination);
+    assert.equal(dirname(destination), sandbox.sessionDirFor("/work/demo"));
+    const entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(entries[0].cwd, "/work/demo");
+  });
+
+  it("skips a Codex session with no cwd", async () => {
+    const source = await sandbox.writeCodexSession({
+      cwd: "/work/codex",
+      name: "no-cwd.jsonl",
+      lines: [
+        {
+          type: "response_item",
+          timestamp: "2026-01-01T00:00:00.000Z",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] },
+        },
+      ],
+    });
+    assert.equal(await convertExternalSession(source, "codex", sandbox.paths), undefined);
+  });
+
+  it("does not collide when two sources share a basename", async () => {
+    const firstSource = await sandbox.writeClaudeSession({
+      cwd: "/work/demo",
+      name: "same.jsonl",
+      lines: [
+        { type: "user", cwd: "/work/demo", timestamp: "2026-01-01T00:00:00.000Z", message: { role: "user", content: "from first" } },
+      ],
+    });
+    const otherDir = join(sandbox.paths.claudeDir, "-other-project");
+    await mkdir(otherDir, { recursive: true });
+    const secondSource = join(otherDir, "same.jsonl");
+    await writeFile(secondSource, JSON.stringify({
+      type: "user",
+      cwd: "/work/demo",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      message: { role: "user", content: "from second" },
+    }) + "\n");
+
+    const first = await convertExternalSession(firstSource, "claude", sandbox.paths);
+    const second = await convertExternalSession(secondSource, "claude", sandbox.paths);
+    assert.ok(first && second);
+    assert.notEqual(first, second);
+    assert.equal(dirname(first), dirname(second));
+    assert.match(first, /claude-same-[0-9a-f]{8}\.jsonl$/);
+    assert.match(second, /claude-same-[0-9a-f]{8}\.jsonl$/);
+    assert.equal(await convertExternalSession(secondSource, "claude", sandbox.paths), undefined);
   });
 
   it("serializes concurrent config updates without losing changes", async () => {

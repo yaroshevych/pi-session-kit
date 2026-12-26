@@ -111,7 +111,10 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
 
     const notification = await pi.waitForNotification("Imported 1 claude session.");
     assert.equal(notification.notifyType, "info");
-    const destination = join(sandbox.sessionDirFor(sandbox.workDir), "claude-claude-e2e.jsonl");
+    const projectDir = sandbox.sessionDirFor(sandbox.workDir);
+    const names = (await sandbox.list(projectDir)).filter((name) => /^claude-claude-e2e-[0-9a-f]{8}\.jsonl$/.test(name));
+    assert.equal(names.length, 1);
+    const destination = join(projectDir, names[0]);
     assert.equal(await sandbox.exists(destination), true);
     const entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
     assert.equal(entries[0].cwd, sandbox.workDir);
