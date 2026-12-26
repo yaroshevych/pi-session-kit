@@ -85,10 +85,10 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let scan: ScanStatsResult | undefined;
 
   let tab: StatsTab = "heatmap";
-  let scope: StatsScope = "project";
-  let heatmapMetric: HeatmapMetric = "tokens";
+  let scope: StatsScope = "all";
+  let heatmapMetric: HeatmapMetric = "sessions";
   let heatmapSelectedDay = today;
-  let timelineMetric: TimelineMetric = "tokens";
+  let timelineMetric: TimelineMetric = "sessions";
   let timelineRange: 7 | 30 | 90 = 30;
   let timelineSelectedIndex = 29;
   let lastWidth = 80;
