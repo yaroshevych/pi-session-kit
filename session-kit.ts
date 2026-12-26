@@ -1,6 +1,9 @@
 import { DynamicBorder, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, Text, type SelectItem } from "@earendil-works/pi-tui";
 import { promises as fs } from "node:fs";
+import { aggregatePeriod, addDays, localDateKey, scanSessionStats, totalTokens } from "./session-analytics.ts";
+import { formatCompact, formatCost } from "./session-charts.ts";
+import { createSessionStatsComponent } from "./session-stats-ui.ts";
 import {
   archiveOldSessions,
   countOldSessions,
@@ -230,6 +233,45 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl.zip")).length;
   }
 
+  async function showStats(ctx: ExtensionCommandContext): Promise<void> {
+    const paths = pathsFor(ctx);
+    if (ctx.mode === "tui") {
+      await ctx.ui.custom<void>((tui, theme, keybindings, done) => createSessionStatsComponent({
+        tui,
+        theme,
+        keybindings,
+        done,
+        paths,
+        projectCwd: ctx.cwd,
+      }));
+      return;
+    }
+
+    const scan = await scanSessionStats({ paths });
+    const today = localDateKey(Date.now());
+    const stats = aggregatePeriod(scan.sessions, {
+      fromDay: addDays(today, -29),
+      toDay: today,
+      projectCwd: ctx.cwd,
+    });
+    const totals = stats.totals;
+    const parts = [
+      `${formatCompact(totals.sessions)} sessions`,
+      `${formatCompact(totals.prompts)} prompts`,
+      `${formatCompact(totalTokens(totals))} tokens`,
+      `${formatCompact(totals.toolCalls)} tools`,
+      `est. cost ${formatCost(totals.cost, totals.costRecords, totals.usageRecords)}`,
+    ];
+    let message = `Session analytics (30d, current project): ${parts.join(" · ")}`;
+    if (stats.importedSessions > 0) message += ` · ${stats.importedSessions} imported (usage unavailable)`;
+    const historicalTokens = totalTokens(stats.historical);
+    if (historicalTokens > 0 || stats.historical.prompts > 0) {
+      message += ` · historical copies excluded: ${formatCompact(historicalTokens)} tokens`;
+    }
+    if (scan.skippedFiles > 0) message += ` · ${scan.skippedFiles} files skipped`;
+    ctx.ui.notify(message, "info");
+  }
+
   async function showMainMenu(ctx: ExtensionCommandContext): Promise<void> {
     const paths = pathsFor(ctx);
     const sessionDir = ctx.sessionManager.getSessionDir();
@@ -239,6 +281,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     while (true) {
       const choice = await selectMenu(ctx, "Session kit", [
         { value: "settings", label: "Settings..." },
+        { value: "stats", label: "Session stats...", description: "Activity heatmap and session timeline" },
         { value: "import", label: "Import sessions..." },
         { value: "unzip", label: `Restore sessions (${archiveCount})`, description: "Make archived sessions available for /resume in the current project" },
         { value: "zip", label: `Archive old sessions (${oldSessionCount})`, description: "Compress old Pi sessions" },
@@ -251,6 +294,8 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
           configSnapshot = await readConfig(paths);
           oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), configSnapshot.archiveAgeDays, paths);
         }
+      } else if (choice === "stats") {
+        await showStats(ctx);
       } else if (choice === "import") {
         const imported = await showImportMenu(ctx);
         if (imported > 0) {
@@ -302,6 +347,13 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         return;
       }
       await showMainMenu(ctx);
+    },
+  });
+
+  pi.registerCommand("session-stats", {
+    description: "View session activity analytics",
+    handler: async (_args, ctx: ExtensionCommandContext) => {
+      await showStats(ctx);
     },
   });
 }

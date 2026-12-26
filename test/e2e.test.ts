@@ -53,12 +53,17 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
     const menu = await pi.waitForSelect("Session kit");
     assert.deepEqual(menu.options, [
       "Settings...",
+      "Session stats...",
       "Import sessions...",
       "Restore sessions (0)",
       "Archive old sessions (1)",
     ]);
 
-    pi.respond(menu.id, { cancelled: true });
+    pi.respond(menu.id, { value: "Session stats..." });
+    const statsNotification = await pi.waitForNotification((message) => message.startsWith("Session analytics (30d, current project):"));
+    assert.equal(statsNotification.notifyType, "info");
+    const menuAgain = await pi.waitForSelect("Session kit");
+    pi.respond(menuAgain.id, { cancelled: true });
     const response = await promptResponse;
     assert.equal(response.success, true);
     assert.equal(response.data.disposition, "handled");
@@ -150,6 +155,49 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
     const nextMenu = await pi.waitForSelect("Session kit");
     pi.respond(nextMenu.id, { cancelled: true });
     await promptResponse;
+    await pi.close();
+  });
+
+  it("summarizes session analytics through /session-stats", { skip }, async () => {
+    const now = Date.now();
+    const stamp = new Date(now - DAY_MS).toISOString();
+    const content = [
+      JSON.stringify({ type: "session", version: 3, id: "stats-e2e", timestamp: stamp, cwd: sandbox.workDir }),
+      JSON.stringify({ type: "message", id: "u1", parentId: null, timestamp: stamp, message: { role: "user", content: "hello", timestamp: now - DAY_MS } }),
+      JSON.stringify({
+        type: "message",
+        id: "a1",
+        parentId: "u1",
+        timestamp: stamp,
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "hi" }],
+          api: "test",
+          provider: "test-provider",
+          model: "test-model",
+          stopReason: "stop",
+          usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.5 } },
+          timestamp: now - DAY_MS,
+        },
+      }),
+    ].join("\n") + "\n";
+    await sandbox.writePiSession({ cwd: sandbox.workDir, name: "stats.jsonl", mtime: new Date(now), content });
+    pi = launch(sandbox);
+
+    const promptResponse = pi.prompt("/session-stats");
+    const notification = await pi.waitForNotification(
+      (message) => message.startsWith("Session analytics (30d, current project):"),
+      15000,
+    );
+    assert.equal(notification.notifyType, "info");
+    const message = String(notification.message);
+    assert.ok(message.includes("1 sessions"), message);
+    assert.ok(message.includes("1 prompts"), message);
+    assert.ok(message.includes("120 tokens"), message);
+    assert.ok(message.includes("est. cost $0.50"), message);
+    const response = await promptResponse;
+    assert.equal(response.success, true);
+    assert.equal(response.data.disposition, "handled");
     await pi.close();
   });
 
