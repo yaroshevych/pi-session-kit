@@ -9,15 +9,26 @@ import {
   findSessionFiles,
   kitPaths,
   readConfig,
+  sessionDirectoryForCwd,
   unpackSessions,
   writeConfig,
   type Config,
+  type SessionKitPaths,
 } from "./session-core.ts";
 
 const STARTUP_ARCHIVE_DELAY_MS = 1000;
 
 export default function sessionKitExtension(pi: ExtensionAPI) {
   let config: Config = { ...defaultConfig };
+
+  function pathsFor(ctx: ExtensionContext): SessionKitPaths {
+    const paths = kitPaths();
+    const activeSessionDir = ctx.sessionManager.getSessionDir();
+    if (activeSessionDir && activeSessionDir !== sessionDirectoryForCwd(ctx.cwd, paths)) {
+      paths.sessionDir = activeSessionDir;
+    }
+    return paths;
+  }
 
   async function selectMenu(
     ctx: ExtensionCommandContext,
@@ -70,6 +81,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         config.archiveAgeDays,
         onProgress,
         () => generation === lifecycleGeneration,
+        pathsFor(ctx),
       );
       if (report && !result.cancelled) {
         ctx.ui.notify(result.archived ? `Zipped ${result.archived} old session${result.archived === 1 ? "" : "s"}.` : "No old sessions to zip.", "info");
@@ -86,18 +98,18 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     activeSessionFile = ctx.sessionManager.getSessionFile();
     const sessionGeneration = lifecycleGeneration;
     void (async () => {
-      config = await readConfig();
+      config = await readConfig(pathsFor(ctx));
       if (!config.autoArchive) return;
       const lastArchiveAt = config.lastArchiveAt ?? 0;
       if (Date.now() - lastArchiveAt < 24 * 60 * 60 * 1000) return;
 
       await new Promise((resolve) => setTimeout(resolve, STARTUP_ARCHIVE_DELAY_MS));
-      config = await readConfig();
+      config = await readConfig(pathsFor(ctx));
       if (!config.autoArchive || Date.now() - (config.lastArchiveAt ?? 0) < 24 * 60 * 60 * 1000) return;
 
       if (!await runArchive(ctx, false, undefined, sessionGeneration)) return;
       config.lastArchiveAt = Date.now();
-      await writeConfig(config);
+      await writeConfig(config, pathsFor(ctx));
     })().catch((error) => {
       console.warn(`[session-kit] startup archive failed: ${error instanceof Error ? error.message : String(error)}`);
     });
@@ -109,8 +121,9 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
   });
 
   async function showSettings(ctx: ExtensionCommandContext): Promise<void> {
+    const paths = pathsFor(ctx);
     while (true) {
-      config = await readConfig();
+      config = await readConfig(paths);
       const choice = await selectMenu(ctx, "Session kit · Settings", [
         { value: "auto-zip", label: `Archive sessions automatically: ${config.autoArchive ? "ON" : "OFF"}` },
         { value: "zip-age", label: `Session age threshold: ${config.archiveAgeDays} day${config.archiveAgeDays === 1 ? "" : "s"}`, description: "Never archive sessions below this age (automatic or manual)" },
@@ -120,7 +133,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
 
       if (choice === "auto-zip") {
         config.autoArchive = !config.autoArchive;
-        await writeConfig(config);
+        await writeConfig(config, paths);
         ctx.ui.notify(`Auto-zip turned ${config.autoArchive ? "on" : "off"}.`, "info");
       } else if (choice === "zip-age") {
         const value = await ctx.ui.input("Auto-zip threshold", "Enter 1–3650 days");
@@ -131,7 +144,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
           continue;
         }
         config.archiveAgeDays = days;
-        await writeConfig(config);
+        await writeConfig(config, paths);
         ctx.ui.notify(`Zip age set to ${days} day${days === 1 ? "" : "s"}.`, "info");
       }
     }
@@ -164,7 +177,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
   }
 
   async function showImportMenu(ctx: ExtensionCommandContext): Promise<void> {
-    const paths = kitPaths();
+    const paths = pathsFor(ctx);
     const claudeCount = (await findSessionFiles(paths.claudeDir)).length;
     const codexCount = (await findSessionFiles(paths.codexDir)).length;
     const choice = await selectMenu(ctx, "Session kit · Import sessions", [
@@ -175,18 +188,19 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     if (!choice || choice === "Back") return;
 
     const source = choice === "claude" ? "claude" : "codex";
-    const result = await runWithProgress(ctx, `Importing ${source} sessions`, (update) => importExternalSessions(source, update));
+    const result = await runWithProgress(ctx, `Importing ${source} sessions`, (update) => importExternalSessions(source, update, paths));
     ctx.ui.notify(`Imported ${result.imported} ${source} session${result.imported === 1 ? "" : "s"}.`, "info");
   }
 
   async function showMainMenu(ctx: ExtensionCommandContext): Promise<void> {
+    const paths = pathsFor(ctx);
     while (true) {
-      config = await readConfig();
+      config = await readConfig(paths);
       const sessionDir = ctx.sessionManager.getSessionDir();
       const archiveCount = sessionDir
         ? (await fs.readdir(sessionDir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl.zip")).length
         : 0;
-      const oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), config.archiveAgeDays);
+      const oldSessionCount = await countOldSessions(ctx.sessionManager.getSessionFile(), config.archiveAgeDays, paths);
       const choice = await selectMenu(ctx, "Session kit", [
         { value: "settings", label: "Settings..." },
         { value: "import", label: "Import sessions..." },
@@ -222,7 +236,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
   pi.registerCommand("session-kit", {
     description: "Configure automatic archiving of old Pi sessions",
     handler: async (_args, ctx: ExtensionCommandContext) => {
-      config = await readConfig();
+      config = await readConfig(pathsFor(ctx));
       if (!ctx.hasUI) {
         ctx.ui.notify(`Auto-zip is ${config.autoArchive ? "on" : "off"}; zip age is ${config.archiveAgeDays} days.`, "info");
         return;

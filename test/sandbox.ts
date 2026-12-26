@@ -20,6 +20,7 @@ export type ExternalSessionOptions = {
 export type Sandbox = {
   root: string;
   home: string;
+  workDir: string;
   paths: SessionKitPaths;
   cleanup(): Promise<void>;
   sessionDirFor(cwd: string): string;
@@ -39,7 +40,9 @@ const DEFAULT_TIME = "2026-01-01T00:00:00.000Z";
 export async function createSandbox(): Promise<Sandbox> {
   const root = await mkdtemp(join(tmpdir(), "session-kit-test-"));
   const home = join(root, "home");
-  const paths = kitPaths(home);
+  const workDir = join(root, "work");
+  const paths = kitPaths(home, {});
+  await mkdir(workDir, { recursive: true });
   await mkdir(paths.sessionDir, { recursive: true });
   await mkdir(paths.claudeDir, { recursive: true });
   await mkdir(paths.codexDir, { recursive: true });
@@ -51,10 +54,12 @@ export async function createSandbox(): Promise<Sandbox> {
   return {
     root,
     home,
+    workDir,
     paths,
     async cleanup() {
       await rm(root, { recursive: true, force: true });
     },
+    setMtime,
     sessionDirFor(cwd: string) {
       return sessionDirectoryForCwd(cwd, paths);
     },

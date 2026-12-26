@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join, basename } from "node:path";
+import { join, basename, resolve } from "node:path";
 
 export const DEFAULT_ARCHIVE_AGE_DAYS = 7;
 
@@ -10,6 +10,7 @@ export type Config = { autoArchive: boolean; archiveAgeDays: number; lastArchive
 
 export type SessionKitPaths = {
   home: string;
+  agentDir: string;
   sessionDir: string;
   configFile: string;
   claudeDir: string;
@@ -18,11 +19,14 @@ export type SessionKitPaths = {
 
 export const defaultConfig: Config = { autoArchive: false, archiveAgeDays: DEFAULT_ARCHIVE_AGE_DAYS };
 
-export function kitPaths(home = homedir()): SessionKitPaths {
+export function kitPaths(home = homedir(), env: Record<string, string | undefined> = process.env): SessionKitPaths {
+  const agentDir = env.PI_CODING_AGENT_DIR?.trim() || join(home, ".pi", "agent");
+  const sessionDir = env.PI_CODING_AGENT_SESSION_DIR?.trim() || join(agentDir, "sessions");
   return {
     home,
-    sessionDir: join(home, ".pi", "agent", "sessions"),
-    configFile: join(home, ".pi", "agent", "session-kit.json"),
+    agentDir,
+    sessionDir,
+    configFile: join(agentDir, "session-kit.json"),
     claudeDir: join(home, ".claude", "projects"),
     codexDir: join(home, ".codex", "sessions"),
   };
@@ -44,7 +48,7 @@ export async function readConfig(paths: SessionKitPaths = kitPaths()): Promise<C
 }
 
 export async function writeConfig(config: Config, paths: SessionKitPaths = kitPaths()): Promise<void> {
-  await fs.mkdir(join(paths.home, ".pi", "agent"), { recursive: true });
+  await fs.mkdir(paths.agentDir, { recursive: true });
   const temporary = `${paths.configFile}.${process.pid}.tmp`;
   await fs.writeFile(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
   await fs.rename(temporary, paths.configFile);
@@ -101,8 +105,8 @@ export async function zipFile(file: string): Promise<void> {
 }
 
 export function sessionDirectoryForCwd(cwd: string, paths: SessionKitPaths = kitPaths()): string {
-  const normalized = cwd.replace(/\//g, "-");
-  return join(paths.sessionDir, `--${normalized.replace(/^-/, "")}--`);
+  const safe = `--${resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+  return join(paths.sessionDir, safe);
 }
 
 export function textFromContent(content: unknown): string {

@@ -3,6 +3,7 @@
   "version": "0.1.2",
   "description": "Pi extension for archiving, restoring, and importing coding-agent sessions",
   "license": "MIT",
+  "type": "module",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/yaroshevych/pi-session-kit.git"
