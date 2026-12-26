@@ -40,10 +40,10 @@ The extension uses Pi's configured agent and session directories, including `--a
 
 ## Session analytics
 
-Open the analytics screen with `/session-stats` or choose **Session stats...** from `/session-kit`. It opens on all projects with the sessions metric; press `p` to focus on the current project and `m` to change metric.
+Open the analytics screen with `/session-stats` or choose **Session stats...** from `/session-kit`. It always shows all projects.
 
-- **Heatmap**: last 12 weeks of activity, with metrics for sessions, prompts, tokens, and tool calls. Use `←→` / `↑↓` to inspect a day, `m` to change metric, `p` to switch between current project and all projects.
-- **Timeline**: 7, 30, or 90 day activity bars with summary totals and breakdowns by model, provider, and project. The timeline includes estimated API-equivalent cost when Pi recorded cost data. Use `←→` to inspect a bucket, `r` to change range, `m` to change metric, `p` to switch scope, and `Tab` (or `1`/`2`) to switch tabs. `Esc` closes.
+- **Heatmap**: a 30 day, 90 day, or 1 year activity grid with second-level metric tabs for sessions, prompts, tokens, and tool calls. The summary shows totals for the displayed range. Use `p` to change range, `m` to change metric, and `Tab` (or `1`/`2`) to switch tabs.
+- **Timeline**: 7, 30, or 90 day activity bars with summary totals and breakdowns by model, provider, and project. The timeline includes estimated API-equivalent cost when Pi recorded cost data. Use `←→` to inspect a bucket, `r` to change range, `m` to change metric, and `Tab` (or `1`/`2`) to switch tabs. `Esc` closes.
 
 Analysis is local and read-only. It reads uncompressed and archived Pi session JSONL files, attributes events to their event dates, and avoids double-counting restored copies, duplicate imports, and copied fork history. Copied fork history and imported sessions with no recorded usage are reported separately rather than mixed into recorded totals; cost shows `—` when no cost data exists and is marked `~` when partial.
 

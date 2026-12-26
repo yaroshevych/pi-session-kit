@@ -242,7 +242,6 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         keybindings,
         done,
         paths,
-        projectCwd: ctx.cwd,
       }));
       return;
     }
@@ -252,7 +251,6 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     const stats = aggregatePeriod(scan.sessions, {
       fromDay: addDays(today, -29),
       toDay: today,
-      projectCwd: ctx.cwd,
     });
     const totals = stats.totals;
     const parts = [
@@ -262,7 +260,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       `${formatCompact(totals.toolCalls)} tools`,
       `est. cost ${formatCost(totals.cost, totals.costRecords, totals.usageRecords)}`,
     ];
-    let message = `Session analytics (30d, current project): ${parts.join(" · ")}`;
+    let message = `Session analytics (30d, all projects): ${parts.join(" · ")}`;
     if (stats.importedSessions > 0) message += ` · ${stats.importedSessions} imported (usage unavailable)`;
     const historicalTokens = totalTokens(stats.historical);
     if (historicalTokens > 0 || stats.historical.prompts > 0) {

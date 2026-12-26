@@ -17,6 +17,7 @@ import type { SessionKitPaths } from "./session-core.ts";
 import {
   heatmapGrid,
   nextHeatmapMetric,
+  nextHeatmapRange,
   nextTimelineMetric,
   nextTimelineRange,
   renderErrorPanel,
@@ -26,7 +27,7 @@ import {
   renderStatsFooter,
   renderTimelineBody,
   type ChartStyle,
-  type StatsScope,
+  type HeatmapRange,
   type StatsTab,
 } from "./session-charts.ts";
 
@@ -36,7 +37,6 @@ export type SessionStatsComponentOptions = {
   keybindings: KeybindingsManager;
   done: () => void;
   paths: SessionKitPaths;
-  projectCwd: string;
 };
 
 function styleForTheme(theme: Theme): ChartStyle {
@@ -73,7 +73,7 @@ function styleForTheme(theme: Theme): ChartStyle {
 }
 
 export function createSessionStatsComponent(options: SessionStatsComponentOptions): Component {
-  const { tui, theme, done, paths, projectCwd } = options;
+  const { tui, theme, done, paths } = options;
   const today = localDateKey(Date.now());
 
   let disposed = false;
@@ -85,18 +85,14 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let scan: ScanStatsResult | undefined;
 
   let tab: StatsTab = "heatmap";
-  let scope: StatsScope = "all";
   let heatmapMetric: HeatmapMetric = "sessions";
-  let heatmapSelectedDay = today;
+  let heatmapRange: HeatmapRange = 90;
   let timelineMetric: TimelineMetric = "sessions";
   let timelineRange: 7 | 30 | 90 = 30;
   let timelineSelectedIndex = 29;
-  let lastWidth = 80;
 
   const periodCache = new Map<string, PeriodStats>();
   const bucketCache = new Map<string, TimelineBucket[]>();
-
-  const projectFilter = (): string | null => (scope === "project" ? projectCwd : null);
 
   function clearCaches(): void {
     periodCache.clear();
@@ -104,14 +100,10 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   }
 
   function getPeriod(fromDay: string, toDay: string): PeriodStats {
-    const key = `${scope}|${fromDay}|${toDay}`;
+    const key = `${fromDay}|${toDay}`;
     const cached = periodCache.get(key);
     if (cached) return cached;
-    const stats = aggregatePeriod(scan?.sessions ?? [], {
-      fromDay,
-      toDay,
-      projectCwd: projectFilter(),
-    });
+    const stats = aggregatePeriod(scan?.sessions ?? [], { fromDay, toDay });
     if (periodCache.size > 80) {
       const first = periodCache.keys().next().value;
       if (first !== undefined) periodCache.delete(first);
@@ -121,7 +113,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   }
 
   function getBuckets(): TimelineBucket[] {
-    const key = `${scope}|${timelineRange}|${timelineMetric}`;
+    const key = `${timelineRange}|${timelineMetric}`;
     const cached = bucketCache.get(key);
     if (cached) return cached;
     const startDay = addDays(today, -(timelineRange - 1));
@@ -131,7 +123,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       toDay: today,
       bucketDays,
       metric: timelineMetric,
-      projectCwd: projectFilter(),
     });
     bucketCache.set(key, buckets);
     return buckets;
@@ -184,7 +175,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
 
   return {
     render(width: number): string[] {
-      lastWidth = width;
       const style = styleForTheme(theme);
       if (phase === "loading") {
         return renderLoadingPanel({ width, style, completed, total }).map((line) => truncateToWidth(line, width));
@@ -192,22 +182,18 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       if (phase === "error") {
         return renderErrorPanel({ width, style, message: errorMessage }).map((line) => truncateToWidth(line, width));
       }
-      const chrome = renderStatsChrome({ activeTab: tab, scope, width, style });
+      const chrome = renderStatsChrome({ activeTab: tab, width, style });
       let body: string[];
       let warningsLine: string | undefined;
       if (tab === "heatmap") {
-        const grid = heatmapGrid(today, width);
-        if (heatmapSelectedDay < grid.startDay) heatmapSelectedDay = grid.startDay;
-        if (heatmapSelectedDay > today) heatmapSelectedDay = today;
-        const period = getPeriod(grid.startDay, today);
-        const dayStats = getPeriod(heatmapSelectedDay, heatmapSelectedDay);
+        const grid = heatmapGrid(today, width, heatmapRange);
+        const period = getPeriod(grid.rangeStartDay, grid.rangeEndDay);
         body = renderHeatmapBody({
           today,
-          selectedDay: heatmapSelectedDay,
+          rangeDays: heatmapRange,
           days: period.daily,
           metric: heatmapMetric,
-          dayStats: dayStats.totals,
-          dayHistorical: dayStats.historicalDaily[heatmapSelectedDay],
+          periodStats: period,
           width,
           style,
         });
@@ -239,13 +225,13 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         ...chrome,
         ...body,
         ...(warningsLine ? ["", warningsLine] : []),
-        "",
+        ...(tab === "timeline" ? [""] : []),
         ...footer,
       ];
       return lines.map((line) => truncateToWidth(line, width));
     },
     invalidate(): void {
-      // Rendering is computed per frame; derived period data is cached by range and scope.
+      // Rendering is computed per frame; derived period data is cached by date range.
     },
     handleInput(data: string): void {
       if (disposed) return;
@@ -279,14 +265,14 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         tui.requestRender();
         return;
       }
-      if (data === "p") {
-        scope = scope === "project" ? "all" : "project";
-        tui.requestRender();
-        return;
-      }
       if (data === "m") {
         if (tab === "heatmap") heatmapMetric = nextHeatmapMetric(heatmapMetric);
         else timelineMetric = nextTimelineMetric(timelineMetric);
+        tui.requestRender();
+        return;
+      }
+      if (data === "p" && tab === "heatmap") {
+        heatmapRange = nextHeatmapRange(heatmapRange);
         tui.requestRender();
         return;
       }
@@ -297,20 +283,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return;
       }
 
-      if (tab === "heatmap") {
-        const grid = heatmapGrid(today, lastWidth);
-        let next = heatmapSelectedDay;
-        if (matchesKey(data, "left")) next = addDays(next, -1);
-        else if (matchesKey(data, "right")) next = addDays(next, 1);
-        else if (matchesKey(data, "up")) next = addDays(next, -7);
-        else if (matchesKey(data, "down")) next = addDays(next, 7);
-        else return;
-        if (next < grid.startDay) next = grid.startDay;
-        if (next > today) next = today;
-        heatmapSelectedDay = next;
-        tui.requestRender();
-        return;
-      }
+      if (tab === "heatmap") return;
 
       if (matchesKey(data, "left")) {
         timelineSelectedIndex = Math.max(0, timelineSelectedIndex - 1);

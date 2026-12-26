@@ -14,6 +14,7 @@ import {
   formatPercent,
   heatmapGrid,
   nextHeatmapMetric,
+  nextHeatmapRange,
   nextTimelineMetric,
   nextTimelineRange,
   renderErrorPanel,
@@ -181,7 +182,7 @@ function makeBuckets(today: string, range: 7 | 30 | 90, values: number[]): Timel
 describe("session stats rendering", () => {
   const today = "2026-12-26";
 
-  it("renders a 12-week heatmap with five intensity levels and day details", () => {
+  it("renders a range-aware heatmap with metric tabs, period stats, and breathing room", () => {
     const days: Record<string, DayMetrics> = {};
     days[today] = dayMetrics({
       sessions: 4,
@@ -201,15 +202,8 @@ describe("session stats rendering", () => {
     days[addDays(today, -3)] = dayMetrics({ sessions: 3, prompts: 3, inputTokens: 120_000 });
     days[addDays(today, -4)] = dayMetrics({ sessions: 4, prompts: 4, inputTokens: 160_000 });
 
-    const calls = { heat: [] as number[], tabs: [] as boolean[] };
-    const styled = mockStyle("dark", calls);
-    assert.equal(heatmapGrid(today, 80).weeks, 12);
-    const lines = renderHeatmapBody({
-      today,
-      selectedDay: today,
-      days,
-      metric: "tokens",
-      dayStats: totals({
+    const heatPeriod = periodStats(today, today, {
+      totals: totals({
         sessions: 4,
         prompts: 6,
         toolCalls: 8,
@@ -222,45 +216,97 @@ describe("session stats rendering", () => {
         costRecords: 3,
         missingUsage: 1,
       }),
-      dayHistorical: baseMetrics({ prompts: 2, toolCalls: 1, inputTokens: 5_000 }),
+      historical: baseMetrics({ prompts: 2, toolCalls: 1, inputTokens: 5_000 }),
+      importedSessions: 1,
+    });
+    const calls = { heat: [] as number[], tabs: [] as boolean[] };
+    const styled = mockStyle("dark", calls);
+    const lines = renderHeatmapBody({
+      today,
+      rangeDays: 90,
+      days,
+      metric: "tokens",
+      periodStats: heatPeriod,
       width: 80,
       style: styled,
     });
     const visible = lines.map(stripAnsi);
     const text = visible.join("\n");
     assertFits(lines, 80);
-    assert.ok(text.includes("Activity · Tokens"));
-    assert.ok(text.includes("12w · "));
-    assert.ok(text.includes("Less"));
-    assert.ok(text.includes("More"));
-    assert.ok(text.includes(formatDayLong(today)));
+    assert.ok(text.includes("Activity"));
+    assert.ok(text.includes("Sessions"));
+    assert.ok(text.includes("Prompts"));
+    assert.ok(text.includes("Tokens"));
+    assert.ok(text.includes("Tool calls"));
+    assert.ok(text.includes("m metric"));
+    assert.ok(text.includes("90d · "));
+    assert.ok(text.includes("sessions 4"));
+    assert.ok(text.includes("prompts 6"));
+    assert.ok(text.includes("tools 8"));
     assert.ok(text.includes("tokens 165k"));
+    assert.ok(text.includes("in 120k"));
+    assert.ok(text.includes("out 30k"));
+    assert.ok(text.includes("cache 15k"));
     assert.ok(text.includes("est. cost ~$1.25"));
+    assert.ok(text.includes("historical copies excluded"));
+    assert.ok(text.includes("1 imported session · usage unavailable"));
     assert.ok(text.includes("response without usage"));
     assert.ok(text.includes("cost from 3/4 usage records"));
-    assert.ok(text.includes("historical copies (excluded)"));
+    assert.ok(!text.includes(formatDayLong(today)));
     assert.ok(calls.heat.includes(0));
     assert.ok(calls.heat.includes(1));
     assert.ok(calls.heat.includes(2));
     assert.ok(calls.heat.includes(3));
     assert.ok(calls.heat.includes(4));
 
-    // Narrow widths adapt the number of weeks and still fit.
-    for (const width of [16, 24, 26, 40]) {
-      const narrow = renderHeatmapBody({
-        today,
-        selectedDay: today,
-        days,
-        metric: "prompts",
-        dayStats: totals({ sessions: 1, prompts: 2 }),
-        width,
-        style: plainStyle(),
-      });
-      assertFits(narrow, width);
-      const grid = heatmapGrid(today, width);
-      assert.ok(grid.weeks >= 1 && grid.weeks <= 12);
-      if (width < 27) assert.ok(grid.weeks < 12);
-      if (width >= 24) assert.ok(narrow.join("\n").includes("Activity · Prompts"));
+    // At least two empty lines above and below the heatmap grid.
+    const legendIndex = visible.findIndex((line) => line.includes("Less"));
+    assert.ok(legendIndex > 0);
+    assert.equal(visible[legendIndex + 1], "");
+    assert.equal(visible[legendIndex + 2], "");
+    const monthIndex = visible.findIndex((line) => /^   [A-Z][a-z]{2}/.test(line));
+    assert.ok(monthIndex >= 2);
+    assert.equal(visible[monthIndex - 1], "");
+    assert.equal(visible[monthIndex - 2], "");
+
+    // Ranges and widths adapt.
+    const g30 = heatmapGrid(today, 80, 30);
+    const g90 = heatmapGrid(today, 80, 90);
+    const gYearWide = heatmapGrid(today, 120, 365);
+    const gYearMedium = heatmapGrid(today, 80, 365);
+    const gYearNarrow = heatmapGrid(today, 40, 365);
+    assert.ok(g30.columns >= 4 && g30.columns <= 6);
+    assert.ok(g90.columns >= 13 && g90.columns <= 14);
+    assert.ok(gYearWide.weeks >= 52 && gYearWide.weeks <= 54);
+    assert.equal(gYearWide.cellWidth, 2);
+    assert.equal(gYearMedium.cellWidth, 1);
+    assert.ok(3 + gYearWide.columns * gYearWide.cellWidth <= 120);
+    assert.ok(3 + gYearMedium.columns * gYearMedium.cellWidth <= 80);
+    assert.ok(gYearNarrow.groupWeeks > 1);
+    assert.ok(3 + gYearNarrow.columns * gYearNarrow.cellWidth <= 40);
+
+    for (const width of [16, 24, 40, 60, 80]) {
+      for (const rangeDays of [30, 90, 365] as const) {
+        const narrow = renderHeatmapBody({
+          today,
+          rangeDays,
+          days,
+          metric: "prompts",
+          periodStats: periodStats(today, today, { totals: totals({ sessions: 1, prompts: 2 }) }),
+          width,
+          style: plainStyle(),
+        });
+        assertFits(narrow, width);
+        const grid = heatmapGrid(today, width, rangeDays);
+        assert.ok(grid.columns >= 1);
+        assert.ok(3 + grid.columns * grid.cellWidth <= width);
+        if (width >= 24 && rangeDays === 30) {
+          assert.ok(narrow.join("\n").includes("Prompts"));
+        }
+        if (width >= 40 && rangeDays === 30) {
+          assert.ok(narrow.join("\n").includes("Activity"));
+        }
+      }
     }
   });
 
@@ -440,11 +486,15 @@ describe("session stats rendering", () => {
 
   it("renders chrome, footer, loading and error panels within width", () => {
     for (const width of [40, 80, 120]) {
-      const chrome = renderStatsChrome({ activeTab: "heatmap", scope: "project", width, style: mockStyle("dark") });
+      const chrome = renderStatsChrome({ activeTab: "heatmap", width, style: mockStyle("dark") });
       assertFits(chrome, width);
+      assert.ok(stripAnsi(chrome.join(" ")).includes("Session analytics"));
+      assert.ok(stripAnsi(chrome.join(" ")).includes("1 Heatmap"));
+      assert.ok(!stripAnsi(chrome.join(" ")).includes("All projects"));
       const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle() });
       assertFits(heatmapFooter, width);
-      assert.ok(heatmapFooter.join(" ").includes("day"));
+      assert.ok(heatmapFooter.join(" ").includes("range"));
+      assert.ok(heatmapFooter.join(" ").includes("metric"));
       assert.ok(heatmapFooter.join(" ").includes("esc"));
       const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle() });
       assertFits(timelineFooter, width);
@@ -466,6 +516,9 @@ describe("session stats rendering", () => {
     assert.equal(formatPercent(0.655), "66%");
     assert.equal(formatPercent(0.001), "<1%");
     assert.equal(nextHeatmapMetric("sessions"), "prompts");
+    assert.equal(nextHeatmapRange(30), 90);
+    assert.equal(nextHeatmapRange(90), 365);
+    assert.equal(nextHeatmapRange(365), 30);
     assert.equal(nextTimelineMetric("cost"), "tokens");
     assert.equal(nextTimelineRange(90), 7);
     assert.equal(timelineMetricValue(dayMetrics({ cacheReadTokens: 5, cacheWriteTokens: 2 }), "cacheTokens"), 7);
@@ -476,13 +529,15 @@ describe("session stats rendering", () => {
       [today]: dayMetrics({ sessions: 2, prompts: 3, toolCalls: 1, inputTokens: 5000, outputTokens: 1000, cost: 0.25, usageRecords: 1, costRecords: 1 }),
       [addDays(today, -1)]: dayMetrics({ sessions: 1, prompts: 1, toolCalls: 2, inputTokens: 2000 }),
     };
-    const dayStats = totals({ sessions: 2, prompts: 3, toolCalls: 1, inputTokens: 5000, outputTokens: 1000, cost: 0.25, usageRecords: 1, costRecords: 1 });
+    const heatPeriod = periodStats(today, today, {
+      totals: totals({ sessions: 2, prompts: 3, toolCalls: 1, inputTokens: 5000, outputTokens: 1000, cost: 0.25, usageRecords: 1, costRecords: 1 }),
+    });
     const heatmapOptions = {
       today,
-      selectedDay: today,
+      rangeDays: 90 as const,
       days,
       metric: "tokens" as const,
-      dayStats,
+      periodStats: heatPeriod,
       width: 80,
     };
     const plainHeatmap = renderHeatmapBody({ ...heatmapOptions, style: plainStyle() });
@@ -492,21 +547,21 @@ describe("session stats rendering", () => {
     assert.deepEqual(darkSubset.map(stripAnsi), plainHeatmap);
     assert.deepEqual(lightSubset.map(stripAnsi), plainHeatmap);
 
-    const chromeDark = renderStatsChrome({ activeTab: "timeline", scope: "all", width: 80, style: mockStyle("dark") });
-    const chromeLight = renderStatsChrome({ activeTab: "timeline", scope: "all", width: 80, style: mockStyle("light") });
+    const chromeDark = renderStatsChrome({ activeTab: "timeline", width: 80, style: mockStyle("dark") });
+    const chromeLight = renderStatsChrome({ activeTab: "timeline", width: 80, style: mockStyle("light") });
     const calls = { tabs: [] as boolean[] };
-    renderStatsChrome({ activeTab: "timeline", scope: "all", width: 80, style: mockStyle("dark", calls) });
+    renderStatsChrome({ activeTab: "timeline", width: 80, style: mockStyle("dark", calls) });
     assert.deepEqual(calls.tabs, [false, true]);
     assert.notDeepEqual(chromeDark, chromeLight);
     assert.deepEqual(chromeDark.map(stripAnsi), chromeLight.map(stripAnsi));
-    assert.ok(stripAnsi(chromeDark.join("\n")).includes("All projects"));
+    assert.ok(stripAnsi(chromeDark.join("\n")).includes("2 Timeline"));
   });
 
   it("formats local calendar dates at month and year boundaries", () => {
     const date = parseDayKey("2026-12-31");
     assert.equal(date.getFullYear(), 2026);
     assert.equal(localDateKey(new Date(2026, 11, 31, 23, 59).getTime()), "2026-12-31");
-    assert.equal(formatDayRange("2026-12-30", "2027-01-02"), "Dec 30 – Jan 2");
+    assert.equal(formatDayRange("2026-12-30", "2027-01-02"), "Dec 30, 2026 – Jan 2, 2027");
     assert.equal(formatDayRange("2026-12-18", "2026-12-20"), "Dec 18–20");
     assert.equal(formatDayRange("2026-12-18", "2026-12-18"), "Dec 18");
   });
