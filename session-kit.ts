@@ -294,7 +294,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
   }
 
   pi.registerCommand("session-kit", {
-    description: "Configure automatic archiving of old Pi sessions",
+    description: "Archive, restore, import, and configure Pi sessions",
     handler: async (_args, ctx: ExtensionCommandContext) => {
       config = await readConfig(pathsFor(ctx));
       if (!ctx.hasUI) {
