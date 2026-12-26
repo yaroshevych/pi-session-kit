@@ -15,6 +15,7 @@ import {
   heatmapGrid,
   nextHeatmapMetric,
   nextHeatmapRange,
+  previousHeatmapMetric,
   nextTimelineMetric,
   nextTimelineRange,
   renderErrorPanel,
@@ -60,7 +61,7 @@ function plainStyle(): ChartStyle {
   };
 }
 
-function mockStyle(variant: "dark" | "light", calls?: { heat: number[]; tabs: boolean[] }): ChartStyle {
+function mockStyle(variant: "dark" | "light", calls?: { heat: number[]; tabs: boolean[]; tabFocus?: boolean[] }): ChartStyle {
   const code = (n: number) => `\x1b[38;5;${variant === "dark" ? n : 150 + n}m`;
   const wrap = (n: number) => (text: string) => `${code(n)}${text}\x1b[0m`;
   return {
@@ -72,9 +73,13 @@ function mockStyle(variant: "dark" | "light", calls?: { heat: number[]; tabs: bo
     warning: wrap(33),
     error: wrap(31),
     inverse: (text) => `\x1b[7m${text}\x1b[0m`,
-    tab: (active, text) => {
+    tab: (active, text, focused = false) => {
       calls?.tabs.push(active);
-      return active ? `\x1b[48;5;${variant === "dark" ? 238 : 254}m\x1b[1m${text}\x1b[0m` : `${code(90)}${text}\x1b[0m`;
+      calls?.tabFocus?.push(focused);
+      if (active && focused) return `\x1b[48;5;${variant === "dark" ? 238 : 254}m\x1b[1m\x1b[4m${text}\x1b[0m`;
+      if (active) return `\x1b[48;5;${variant === "dark" ? 238 : 254}m\x1b[1m${text}\x1b[0m`;
+      if (focused) return `\x1b[33m\x1b[1m\x1b[4m${text}\x1b[0m`;
+      return `${code(90)}${text}\x1b[0m`;
     },
     heat: (level, text) => {
       calls?.heat.push(level);
@@ -491,15 +496,20 @@ describe("session stats rendering", () => {
       assert.ok(stripAnsi(chrome.join(" ")).includes("Session analytics"));
       assert.ok(stripAnsi(chrome.join(" ")).includes("1 Heatmap"));
       assert.ok(!stripAnsi(chrome.join(" ")).includes("All projects"));
-      const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle() });
+      const mainFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "main" });
+      assertFits(mainFooter, width);
+      assert.ok(mainFooter.join(" ").includes("tabs"));
+      assert.ok(mainFooter.join(" ").includes("enter"));
+      assert.ok(mainFooter.join(" ").includes("esc"));
+      const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "sub" });
       assertFits(heatmapFooter, width);
-      assert.ok(heatmapFooter.join(" ").includes("range"));
+      if (width >= 80) assert.ok(heatmapFooter.join(" ").includes("range"));
       assert.ok(heatmapFooter.join(" ").includes("metric"));
       assert.ok(heatmapFooter.join(" ").includes("esc"));
-      const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle() });
+      const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle(), focusRow: "sub" });
       assertFits(timelineFooter, width);
       assert.ok(timelineFooter.join(" ").includes("bucket"));
-      assert.ok(timelineFooter.join(" ").includes("range"));
+      if (width >= 80) assert.ok(timelineFooter.join(" ").includes("range"));
       assert.ok(timelineFooter.join(" ").includes("esc"));
       const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
       assertFits(loading, width);
@@ -516,6 +526,7 @@ describe("session stats rendering", () => {
     assert.equal(formatPercent(0.655), "66%");
     assert.equal(formatPercent(0.001), "<1%");
     assert.equal(nextHeatmapMetric("sessions"), "prompts");
+    assert.equal(previousHeatmapMetric("sessions"), "toolCalls");
     assert.equal(nextHeatmapRange(30), 90);
     assert.equal(nextHeatmapRange(90), 365);
     assert.equal(nextHeatmapRange(365), 30);
@@ -555,6 +566,42 @@ describe("session stats rendering", () => {
     assert.notDeepEqual(chromeDark, chromeLight);
     assert.deepEqual(chromeDark.map(stripAnsi), chromeLight.map(stripAnsi));
     assert.ok(stripAnsi(chromeDark.join("\n")).includes("2 Timeline"));
+  });
+
+  it("renders distinct focus states for keyboard navigation on tab bars", () => {
+    const mainCalls = { heat: [] as number[], tabs: [] as boolean[], tabFocus: [] as boolean[] };
+    const inactiveFocus = renderStatsChrome({ activeTab: "heatmap", focusedTab: "timeline", width: 80, style: mockStyle("dark", mainCalls) });
+    assert.deepEqual(mainCalls.tabs, [true, false]);
+    assert.deepEqual(mainCalls.tabFocus, [false, true]);
+    const noFocus = renderStatsChrome({ activeTab: "heatmap", focusedTab: null, width: 80, style: mockStyle("dark") });
+    assert.notDeepEqual(inactiveFocus, noFocus);
+    assert.deepEqual(inactiveFocus.map(stripAnsi), noFocus.map(stripAnsi));
+
+    const metricCalls = { heat: [] as number[], tabs: [] as boolean[], tabFocus: [] as boolean[] };
+    const period = periodStats(today, today, { totals: totals({ sessions: 1 }) });
+    const withFocus = renderHeatmapBody({
+      today,
+      rangeDays: 30,
+      days: {},
+      metric: "sessions",
+      focusedMetric: "prompts",
+      periodStats: period,
+      width: 100,
+      style: mockStyle("dark", metricCalls),
+    });
+    assert.deepEqual(metricCalls.tabs.slice(0, 4), [true, false, false, false]);
+    assert.deepEqual(metricCalls.tabFocus.slice(0, 4), [false, true, false, false]);
+    const plainBody = renderHeatmapBody({
+      today,
+      rangeDays: 30,
+      days: {},
+      metric: "sessions",
+      focusedMetric: null,
+      periodStats: period,
+      width: 100,
+      style: plainStyle(),
+    });
+    assert.deepEqual(withFocus.map(stripAnsi), plainBody);
   });
 
   it("formats local calendar dates at month and year boundaries", () => {

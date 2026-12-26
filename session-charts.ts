@@ -22,7 +22,7 @@ export type ChartStyle = {
   warning(text: string): string;
   error(text: string): string;
   inverse(text: string): string;
-  tab(active: boolean, text: string): string;
+  tab(active: boolean, text: string, focused?: boolean): string;
   heat(level: number, text: string): string;
   selected(text: string): string;
   bar(selected: boolean, text: string): string;
@@ -45,6 +45,7 @@ export type HeatmapGrid = {
 
 export type StatsChromeOptions = {
   activeTab: StatsTab;
+  focusedTab?: StatsTab | null;
   width: number;
   style: ChartStyle;
 };
@@ -54,6 +55,7 @@ export type HeatmapBodyOptions = {
   rangeDays: HeatmapRange;
   days: Record<string, DayMetrics>;
   metric: HeatmapMetric;
+  focusedMetric?: HeatmapMetric | null;
   periodStats: PeriodStats;
   width: number;
   style: ChartStyle;
@@ -96,6 +98,10 @@ const GRAPH_ROWS = 4;
 
 export function nextHeatmapMetric(metric: HeatmapMetric): HeatmapMetric {
   return HEATMAP_METRICS[(HEATMAP_METRICS.indexOf(metric) + 1) % HEATMAP_METRICS.length];
+}
+
+export function previousHeatmapMetric(metric: HeatmapMetric): HeatmapMetric {
+  return HEATMAP_METRICS[(HEATMAP_METRICS.indexOf(metric) - 1 + HEATMAP_METRICS.length) % HEATMAP_METRICS.length];
 }
 
 export function nextTimelineMetric(metric: TimelineMetric): TimelineMetric {
@@ -383,9 +389,10 @@ function trims(line: string): string {
 
 export function renderStatsChrome(options: StatsChromeOptions): string[] {
   const { activeTab, width, style } = options;
+  const focusedTab = options.focusedTab ?? null;
   const title = clampAnsi(style.bold(style.accent("Session analytics")), width);
-  const heatmapTab = style.tab(activeTab === "heatmap", " 1 Heatmap ");
-  const timelineTab = style.tab(activeTab === "timeline", " 2 Timeline ");
+  const heatmapTab = style.tab(activeTab === "heatmap", " 1 Heatmap ", focusedTab === "heatmap");
+  const timelineTab = style.tab(activeTab === "timeline", " 2 Timeline ", focusedTab === "timeline");
   const tabs = `${heatmapTab} ${timelineTab}`;
   const tabsPlain = " 1 Heatmap  2 Timeline";
   const secondLine = tabsPlain.length > width ? truncatePlainStyled({ plain: tabsPlain, styled: tabs }, width) : tabs;
@@ -393,11 +400,14 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
   return [title, secondLine, rule];
 }
 
-export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle }): string[] {
+export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle; focusRow?: "main" | "sub" }): string[] {
   const { activeTab, width, style } = options;
-  const pairs = activeTab === "heatmap"
-    ? [["p", "range"], ["m", "metric"], ["tab", "timeline"]]
-    : [["←→", "bucket"], ["r", "range"], ["m", "metric"], ["tab", "heatmap"]];
+  const focusRow = options.focusRow ?? "main";
+  const pairs: Array<[string, string]> = focusRow === "main"
+    ? [["←→", "tabs"], ["enter", "open"], ["↓", "content"], ["tab", "switch"]]
+    : activeTab === "heatmap"
+      ? [["←→", "metric"], ["enter", "select"], ["↑", "tabs"], ["p", "range"], ["m", "metric"], ["tab", "timeline"]]
+      : [["←→", "bucket"], ["↑", "tabs"], ["r", "range"], ["m", "metric"], ["tab", "heatmap"]];
   const escPair: [string, string] = ["esc", "close"];
   const formatPair = (key: string, label: string): string => `${style.bold(style.text(key))} ${style.muted(label)}`;
   const chosen: Array<[string, string]> = [];
@@ -426,9 +436,10 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   const grid = heatmapGrid(today, width, rangeDays);
   const lines: string[] = [];
 
+  const focusedMetric = options.focusedMetric ?? null;
   const metricTabPlain = HEATMAP_METRICS.map((m) => ` ${HEATMAP_LABELS[m]} `).join(" ");
   const leftPlain = `Activity ${metricTabPlain}`;
-  const leftStyled = `${style.muted("Activity")} ${HEATMAP_METRICS.map((m) => style.tab(m === metric, ` ${HEATMAP_LABELS[m]} `)).join(" ")}`;
+  const leftStyled = `${style.muted("Activity")} ${HEATMAP_METRICS.map((m) => style.tab(m === metric, ` ${HEATMAP_LABELS[m]} `, focusedMetric === m)).join(" ")}`;
   const rightPlain = "m metric";
   const rightStyled = `${style.bold(style.text("m"))} ${style.muted("metric")}`;
   const leftMax = Math.max(0, width - rightPlain.length - 1);
@@ -436,8 +447,9 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   if (leftPlain.length <= leftMax) {
     leftPart = { plain: leftPlain, styled: leftStyled };
   } else {
-    const activeTabPlain = ` ${HEATMAP_LABELS[metric]} `;
-    const activeTabStyled = style.tab(true, activeTabPlain);
+    const barMetric = focusedMetric ?? metric;
+    const activeTabPlain = ` ${HEATMAP_LABELS[barMetric]} `;
+    const activeTabStyled = style.tab(barMetric === metric, activeTabPlain, true);
     const compactPlain = `Activity ${activeTabPlain}`;
     if (compactPlain.length <= leftMax) {
       leftPart = { plain: compactPlain, styled: `${style.muted("Activity")} ${activeTabStyled}` };

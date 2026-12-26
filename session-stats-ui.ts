@@ -18,6 +18,7 @@ import {
   heatmapGrid,
   nextHeatmapMetric,
   nextHeatmapRange,
+  previousHeatmapMetric,
   nextTimelineMetric,
   nextTimelineRange,
   renderErrorPanel,
@@ -58,9 +59,12 @@ function styleForTheme(theme: Theme): ChartStyle {
     warning: (text) => theme.fg("warning", text),
     error: (text) => theme.fg("error", text),
     inverse: (text) => theme.inverse(text),
-    tab: (active, text) => active
-      ? theme.style(text, { fg: "text", bg: "selectedBg", bold: true })
-      : theme.fg("muted", text),
+    tab: (active, text, focused = false) => {
+      if (active && focused) return theme.style(text, { fg: "text", bg: "selectedBg", bold: true, underline: true });
+      if (active) return theme.style(text, { fg: "text", bg: "selectedBg", bold: true });
+      if (focused) return theme.style(text, { fg: "warning", bold: true, underline: true });
+      return theme.fg("muted", text);
+    },
     heat: (level, text) => {
       const index = Math.max(0, Math.min(4, Math.round(level)));
       if (index === 0) return theme.fg("borderMuted", text);
@@ -85,6 +89,9 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let scan: ScanStatsResult | undefined;
 
   let tab: StatsTab = "heatmap";
+  let focusRow: "main" | "sub" = "main";
+  let focusedMainTab: StatsTab = "heatmap";
+  let focusedMetric: HeatmapMetric = "sessions";
   let heatmapMetric: HeatmapMetric = "sessions";
   let heatmapRange: HeatmapRange = 90;
   let timelineMetric: TimelineMetric = "sessions";
@@ -93,6 +100,12 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
 
   const periodCache = new Map<string, PeriodStats>();
   const bucketCache = new Map<string, TimelineBucket[]>();
+
+  function activateTab(next: StatsTab): void {
+    tab = next;
+    focusedMainTab = next;
+    if (next === "heatmap") focusedMetric = heatmapMetric;
+  }
 
   function clearCaches(): void {
     periodCache.clear();
@@ -182,7 +195,12 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       if (phase === "error") {
         return renderErrorPanel({ width, style, message: errorMessage }).map((line) => truncateToWidth(line, width));
       }
-      const chrome = renderStatsChrome({ activeTab: tab, width, style });
+      const chrome = renderStatsChrome({
+        activeTab: tab,
+        focusedTab: focusRow === "main" ? focusedMainTab : null,
+        width,
+        style,
+      });
       let body: string[];
       let warningsLine: string | undefined;
       if (tab === "heatmap") {
@@ -193,6 +211,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
           rangeDays: heatmapRange,
           days: period.daily,
           metric: heatmapMetric,
+          focusedMetric: focusRow === "sub" ? focusedMetric : null,
           periodStats: period,
           width,
           style,
@@ -220,7 +239,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       if (scan && scan.skippedFiles > 0) {
         warningsLine = style.warning(` ${scan.skippedFiles} file${scan.skippedFiles === 1 ? "" : "s"} skipped during scan`);
       }
-      const footer = renderStatsFooter({ activeTab: tab, width, style });
+      const footer = renderStatsFooter({ activeTab: tab, width, style, focusRow });
       const lines = [
         ...chrome,
         ...body,
@@ -251,23 +270,27 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return;
       }
       if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-        tab = tab === "heatmap" ? "timeline" : "heatmap";
+        activateTab(tab === "heatmap" ? "timeline" : "heatmap");
         tui.requestRender();
         return;
       }
       if (data === "1") {
-        tab = "heatmap";
+        activateTab("heatmap");
         tui.requestRender();
         return;
       }
       if (data === "2") {
-        tab = "timeline";
+        activateTab("timeline");
         tui.requestRender();
         return;
       }
       if (data === "m") {
-        if (tab === "heatmap") heatmapMetric = nextHeatmapMetric(heatmapMetric);
-        else timelineMetric = nextTimelineMetric(timelineMetric);
+        if (tab === "heatmap") {
+          heatmapMetric = nextHeatmapMetric(heatmapMetric);
+          focusedMetric = heatmapMetric;
+        } else {
+          timelineMetric = nextTimelineMetric(timelineMetric);
+        }
         tui.requestRender();
         return;
       }
@@ -283,12 +306,58 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return;
       }
 
-      if (tab === "heatmap") return;
+      if (matchesKey(data, "up")) {
+        if (focusRow === "sub") {
+          focusRow = "main";
+          focusedMainTab = tab;
+          tui.requestRender();
+        }
+        return;
+      }
+      if (matchesKey(data, "down")) {
+        if (focusRow === "main") {
+          focusRow = "sub";
+          if (tab === "heatmap") focusedMetric = heatmapMetric;
+          tui.requestRender();
+        }
+        return;
+      }
+
+      if (focusRow === "main") {
+        if (matchesKey(data, "left") || matchesKey(data, "right")) {
+          focusedMainTab = focusedMainTab === "heatmap" ? "timeline" : "heatmap";
+          tui.requestRender();
+          return;
+        }
+        if (matchesKey(data, "enter")) {
+          activateTab(focusedMainTab);
+          focusRow = "sub";
+          if (tab === "heatmap") focusedMetric = heatmapMetric;
+          tui.requestRender();
+        }
+        return;
+      }
+
+      if (tab === "heatmap") {
+        if (matchesKey(data, "left")) {
+          focusedMetric = previousHeatmapMetric(focusedMetric);
+          tui.requestRender();
+        } else if (matchesKey(data, "right")) {
+          focusedMetric = nextHeatmapMetric(focusedMetric);
+          tui.requestRender();
+        } else if (matchesKey(data, "enter")) {
+          heatmapMetric = focusedMetric;
+          tui.requestRender();
+        }
+        return;
+      }
 
       if (matchesKey(data, "left")) {
         timelineSelectedIndex = Math.max(0, timelineSelectedIndex - 1);
       } else if (matchesKey(data, "right")) {
         timelineSelectedIndex = Math.min(bucketCount(timelineRange) - 1, timelineSelectedIndex + 1);
+      } else if (matchesKey(data, "enter")) {
+        // Bucket is already selected; Enter applies the current bucket view.
       } else {
         return;
       }
