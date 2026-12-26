@@ -125,25 +125,28 @@ export async function findSessionFiles(directory: string): Promise<string[]> {
 }
 
 export async function unzipFile(archive: string, destinationDir: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn("unzip", ["-q", "-n", archive, "-d", destinationDir], { stdio: "ignore" });
-    child.once("error", reject);
+  const archivePath = resolve(archive);
+  const destination = resolve(destinationDir);
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn("unzip", ["-q", "-n", "-d", destination, "--", archivePath], { stdio: "ignore" });
+    child.once("error", (error) => reject(new Error(`failed to run unzip: ${error.message}. Install the zip and unzip command-line tools.`)));
     child.once("exit", (code) => {
-      if (code === 0) resolve();
+      if (code === 0) resolvePromise();
       else reject(new Error(`unzip exited with code ${code ?? "unknown"}`));
     });
   });
 }
 
 export async function zipFile(file: string): Promise<void> {
-  const archive = `${file}.zip`;
-  const temporaryArchive = `${archive}.${process.pid}.tmp`;
+  const absoluteFile = resolve(file);
+  const archive = `${absoluteFile}.zip`;
+  const temporaryArchive = `${archive}.${process.pid}.${++tempCounter}.tmp`;
   try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn("zip", ["-q", "-9", "-j", temporaryArchive, file], { stdio: "ignore" });
-      child.once("error", reject);
+    await new Promise<void>((resolvePromise, reject) => {
+      const child = spawn("zip", ["-q", "-9", "-j", temporaryArchive, absoluteFile], { stdio: "ignore" });
+      child.once("error", (error) => reject(new Error(`failed to run zip: ${error.message}. Install the zip and unzip command-line tools.`)));
       child.once("exit", (code) => {
-        if (code === 0) resolve();
+        if (code === 0) resolvePromise();
         else reject(new Error(`zip exited with code ${code ?? "unknown"}`));
       });
     });

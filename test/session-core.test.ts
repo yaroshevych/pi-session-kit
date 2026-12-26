@@ -391,4 +391,18 @@ describe("session-core with a synthetic home", () => {
     assert.equal(result.cancelled, true);
     assert.equal(result.imported, 1);
   });
+
+  it("handles session names that start with a dash", async () => {
+    const source = await sandbox.writePiSession({
+      cwd: "/work/demo",
+      name: "-leading.jsonl",
+      mtime: daysAgo(10),
+      content: "{\"type\":\"session\"}\n",
+    });
+    const result = await archiveOldSessions(undefined, 7, undefined, undefined, sandbox.paths, NOW);
+    assert.deepEqual(result, { archived: 1, cancelled: false });
+    assert.equal(await sandbox.exists(`${source}.zip`), true);
+    assert.equal(await unpackSessions(sandbox.sessionDirFor("/work/demo")), 1);
+    assert.equal(await sandbox.read(source), "{\"type\":\"session\"}\n");
+  });
 });
