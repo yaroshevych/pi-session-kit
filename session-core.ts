@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join, basename, resolve, relative, sep, isAbsolute } from "node:path";
+import { writeArchiveMetadataFromSource } from "./session-analytics.ts";
 
 export const DEFAULT_ARCHIVE_AGE_DAYS = 7;
 
@@ -373,6 +374,11 @@ export async function archiveOldSessions(
         // The archive does not exist; continue.
       }
       await zipFile(file);
+      try {
+        await writeArchiveMetadataFromSource(file, `${file}.zip`);
+      } catch (error) {
+        console.warn(`[session-kit] stats metadata failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
       await fs.unlink(file);
       archived++;
     } catch (error) {

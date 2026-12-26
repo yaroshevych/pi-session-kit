@@ -1,0 +1,513 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  addDays,
+  bucketDaysForRange,
+  formatDayLong,
+  localDateKey,
+  parseDayKey,
+} from "../session-analytics.ts";
+import {
+  formatCompact,
+  formatCost,
+  formatDayRange,
+  formatPercent,
+  heatmapGrid,
+  nextHeatmapMetric,
+  nextTimelineMetric,
+  nextTimelineRange,
+  renderErrorPanel,
+  renderHeatmapBody,
+  renderLoadingPanel,
+  renderStatsChrome,
+  renderStatsFooter,
+  renderTimelineBody,
+  timelineMetricValue,
+  type ChartStyle,
+} from "../session-charts.ts";
+import type {
+  AggregateTotals,
+  BaseMetrics,
+  BreakdownRow,
+  DayMetrics,
+  PeriodStats,
+  TimelineBucket,
+} from "../session-analytics.ts";
+
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI, "");
+}
+
+function plainStyle(): ChartStyle {
+  const id = (text: string) => text;
+  return {
+    accent: id,
+    text: id,
+    muted: id,
+    dim: id,
+    bold: id,
+    warning: id,
+    error: id,
+    inverse: id,
+    tab: (_active, text) => text,
+    heat: (_level, text) => text,
+    selected: id,
+    bar: (_selected, text) => text,
+    rule: id,
+  };
+}
+
+function mockStyle(variant: "dark" | "light", calls?: { heat: number[]; tabs: boolean[] }): ChartStyle {
+  const code = (n: number) => `\x1b[38;5;${variant === "dark" ? n : 150 + n}m`;
+  const wrap = (n: number) => (text: string) => `${code(n)}${text}\x1b[0m`;
+  return {
+    accent: wrap(39),
+    text: wrap(37),
+    muted: wrap(90),
+    dim: wrap(240),
+    bold: (text) => `\x1b[1m${text}\x1b[0m`,
+    warning: wrap(33),
+    error: wrap(31),
+    inverse: (text) => `\x1b[7m${text}\x1b[0m`,
+    tab: (active, text) => {
+      calls?.tabs.push(active);
+      return active ? `\x1b[48;5;${variant === "dark" ? 238 : 254}m\x1b[1m${text}\x1b[0m` : `${code(90)}${text}\x1b[0m`;
+    },
+    heat: (level, text) => {
+      calls?.heat.push(level);
+      return `${code(level === 0 ? 240 : level + 16)}${text}\x1b[0m`;
+    },
+    selected: (text) => `\x1b[7m${text}\x1b[0m`,
+    bar: (selected, text) => selected ? `\x1b[1m${code(39)}${text}\x1b[0m` : `${code(39)}${text}\x1b[0m`,
+    rule: wrap(240),
+  };
+}
+
+function assertFits(lines: string[], width: number): void {
+  for (const line of lines) {
+    const visible = stripAnsi(line);
+    assert.ok(visible.length <= width, `line exceeds ${width} (${visible.length}): ${JSON.stringify(visible)}`);
+  }
+}
+
+function dayMetrics(overrides: Partial<DayMetrics> = {}): DayMetrics {
+  return {
+    sessions: 0,
+    prompts: 0,
+    toolCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cost: 0,
+    usageRecords: 0,
+    costRecords: 0,
+    missingUsage: 0,
+    ...overrides,
+  };
+}
+
+function baseMetrics(overrides: Partial<BaseMetrics> = {}): BaseMetrics {
+  return {
+    prompts: 0,
+    toolCalls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cost: 0,
+    usageRecords: 0,
+    costRecords: 0,
+    missingUsage: 0,
+    ...overrides,
+  };
+}
+
+function totals(overrides: Partial<AggregateTotals> = {}): AggregateTotals {
+  return { ...baseMetrics(), sessions: 0, ...overrides };
+}
+
+function row(label: string, tokens: number, share: number, cost = 0): BreakdownRow {
+  return {
+    key: label,
+    label,
+    tokens,
+    inputTokens: tokens,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cost,
+    prompts: 0,
+    toolCalls: 0,
+    sessions: 1,
+    share,
+  };
+}
+
+function periodStats(fromDay: string, toDay: string, overrides: Partial<PeriodStats> = {}): PeriodStats {
+  return {
+    fromDay,
+    toDay,
+    totals: totals(),
+    daily: {},
+    historical: baseMetrics(),
+    historicalDaily: {},
+    models: [],
+    providers: [],
+    projects: [],
+    importedSessions: 0,
+    ...overrides,
+  };
+}
+
+function makeBuckets(today: string, range: 7 | 30 | 90, values: number[]): TimelineBucket[] {
+  const bucketDays = bucketDaysForRange(range);
+  const start = addDays(today, -(range - 1));
+  const buckets: TimelineBucket[] = [];
+  let cursor = start;
+  let index = 0;
+  while (cursor <= today) {
+    const endCandidate = addDays(cursor, bucketDays - 1);
+    const toDay = endCandidate > today ? today : endCandidate;
+    buckets.push({ fromDay: cursor, toDay, value: values[index % values.length] ?? 0 });
+    cursor = addDays(toDay, 1);
+    index++;
+  }
+  return buckets;
+}
+
+describe("session stats rendering", () => {
+  const today = "2026-12-26";
+
+  it("renders a 12-week heatmap with five intensity levels and day details", () => {
+    const days: Record<string, DayMetrics> = {};
+    days[today] = dayMetrics({
+      sessions: 4,
+      prompts: 6,
+      toolCalls: 8,
+      inputTokens: 120_000,
+      outputTokens: 30_000,
+      cacheReadTokens: 10_000,
+      cacheWriteTokens: 5_000,
+      cost: 1.25,
+      usageRecords: 4,
+      costRecords: 3,
+      missingUsage: 1,
+    });
+    days[addDays(today, -1)] = dayMetrics({ sessions: 1, prompts: 1, inputTokens: 40_000 });
+    days[addDays(today, -2)] = dayMetrics({ sessions: 2, prompts: 2, inputTokens: 80_000 });
+    days[addDays(today, -3)] = dayMetrics({ sessions: 3, prompts: 3, inputTokens: 120_000 });
+    days[addDays(today, -4)] = dayMetrics({ sessions: 4, prompts: 4, inputTokens: 160_000 });
+
+    const calls = { heat: [] as number[], tabs: [] as boolean[] };
+    const styled = mockStyle("dark", calls);
+    assert.equal(heatmapGrid(today, 80).weeks, 12);
+    const lines = renderHeatmapBody({
+      today,
+      selectedDay: today,
+      days,
+      metric: "tokens",
+      dayStats: totals({
+        sessions: 4,
+        prompts: 6,
+        toolCalls: 8,
+        inputTokens: 120_000,
+        outputTokens: 30_000,
+        cacheReadTokens: 10_000,
+        cacheWriteTokens: 5_000,
+        cost: 1.25,
+        usageRecords: 4,
+        costRecords: 3,
+        missingUsage: 1,
+      }),
+      dayHistorical: baseMetrics({ prompts: 2, toolCalls: 1, inputTokens: 5_000 }),
+      width: 80,
+      style: styled,
+    });
+    const visible = lines.map(stripAnsi);
+    const text = visible.join("\n");
+    assertFits(lines, 80);
+    assert.ok(text.includes("Activity · Tokens"));
+    assert.ok(text.includes("12w · "));
+    assert.ok(text.includes("Less"));
+    assert.ok(text.includes("More"));
+    assert.ok(text.includes(formatDayLong(today)));
+    assert.ok(text.includes("tokens 165k"));
+    assert.ok(text.includes("est. cost ~$1.25"));
+    assert.ok(text.includes("response without usage"));
+    assert.ok(text.includes("cost from 3/4 usage records"));
+    assert.ok(text.includes("historical copies (excluded)"));
+    assert.ok(calls.heat.includes(0));
+    assert.ok(calls.heat.includes(1));
+    assert.ok(calls.heat.includes(2));
+    assert.ok(calls.heat.includes(3));
+    assert.ok(calls.heat.includes(4));
+
+    // Narrow widths adapt the number of weeks and still fit.
+    for (const width of [16, 24, 26, 40]) {
+      const narrow = renderHeatmapBody({
+        today,
+        selectedDay: today,
+        days,
+        metric: "prompts",
+        dayStats: totals({ sessions: 1, prompts: 2 }),
+        width,
+        style: plainStyle(),
+      });
+      assertFits(narrow, width);
+      const grid = heatmapGrid(today, width);
+      assert.ok(grid.weeks >= 1 && grid.weeks <= 12);
+      if (width < 27) assert.ok(grid.weeks < 12);
+      if (width >= 24) assert.ok(narrow.join("\n").includes("Activity · Prompts"));
+    }
+  });
+
+  it("renders timeline summaries, bars, buckets, breakdowns, and honesty notes", () => {
+    const start = addDays(today, -29);
+    const totalsFixture = totals({
+      sessions: 42,
+      prompts: 318,
+      toolCalls: 962,
+      inputTokens: 912_400,
+      outputTokens: 188_200,
+      cacheReadTokens: 600_000,
+      cacheWriteTokens: 142_100,
+      cost: 4.18,
+      usageRecords: 42,
+      costRecords: 40,
+      missingUsage: 1,
+    });
+    const selectedTotals = totals({
+      sessions: 3,
+      prompts: 5,
+      toolCalls: 11,
+      inputTokens: 40_000,
+      outputTokens: 5_000,
+      cost: 0.2,
+      usageRecords: 1,
+      costRecords: 1,
+    });
+    const period = periodStats(start, today, {
+      totals: totalsFixture,
+      historical: baseMetrics({ prompts: 3, toolCalls: 2, inputTokens: 40_000, outputTokens: 10_000, cacheReadTokens: 10_000 }),
+      importedSessions: 2,
+      models: [
+        row("claude-sonnet", 1_200_000, 0.65, 2.5),
+        row("gpt-5", 500_000, 0.27),
+        row("gemini-pro", 242_700, 0.08),
+      ],
+      providers: [
+        row("anthropic", 1_500_000, 0.81),
+        row("openai", 342_700, 0.19),
+      ],
+      projects: [
+        row("pi-session-kit", 1_100_000, 0.6),
+        row("other", 742_700, 0.4),
+      ],
+    });
+    const selected = periodStats("2026-12-18", "2026-12-20", { totals: selectedTotals });
+    const buckets = makeBuckets(today, 30, [0, 0, 5, 12, 0, 2, 9, 30, 0, 4, 16, 7]);
+    const selectedIndex = 25;
+
+    for (const width of [42, 60, 80, 120]) {
+      const lines = renderTimelineBody({
+        today,
+        rangeDays: 30,
+        metric: "tokens",
+        buckets,
+        selectedIndex,
+        periodStats: period,
+        selectedStats: selected,
+        width,
+        style: plainStyle(),
+      });
+      assertFits(lines, width);
+      const text = lines.join("\n");
+      assert.ok(text.includes("Activity · Tokens · 30d"));
+      assert.ok(text.includes("sessions 42"));
+      assert.ok(text.includes("prompts 318"));
+      if (width >= 80) {
+        assert.ok(text.includes("tools 962"));
+        assert.ok(text.includes("est. cost ~$4.18"));
+        assert.ok(text.includes("tokens 1.8m"));
+        assert.ok(text.includes("Models"));
+        assert.ok(text.includes("Providers"));
+        assert.ok(text.includes("Projects"));
+        assert.ok(text.includes("claude-sonnet 65%"));
+        assert.ok(text.includes("anthropic 81%"));
+        assert.ok(text.includes("historical copies excluded"));
+      }
+    }
+
+    const medium = renderTimelineBody({
+      today,
+      rangeDays: 30,
+      metric: "tokens",
+      buckets,
+      selectedIndex,
+      periodStats: period,
+      selectedStats: selected,
+      width: 100,
+      style: plainStyle(),
+    });
+    const text = medium.join("\n");
+    assert.ok(text.includes("▸"));
+    assert.ok(text.includes(formatDayRange(buckets[selectedIndex].fromDay, buckets[selectedIndex].toDay)));
+    assert.ok(text.includes("historical copies excluded: 3 prompts, 60k tokens, 2 tools"));
+    assert.ok(text.includes("2 imported sessions · usage unavailable"));
+    assert.ok(text.includes("1 response without usage"));
+    assert.ok(text.includes("cost from 40/42 usage records"));
+    assert.ok(text.includes("claude-sonnet 65%"));
+    assert.ok(text.includes("gemini-pro 8%"));
+    assert.ok(text.includes("anthropic 81%"));
+    assert.ok(text.includes("pi-session-kit 60%"));
+
+    // 7-day and 90-day buckets render with their labels.
+    const weekBuckets = makeBuckets(today, 7, [1, 2, 3, 4, 5, 6, 7]);
+    const week = renderTimelineBody({
+      today,
+      rangeDays: 7,
+      metric: "cost",
+      buckets: weekBuckets,
+      selectedIndex: 6,
+      periodStats: periodStats(addDays(today, -6), today, { totals: totalsFixture }),
+      selectedStats: periodStats(today, today, { totals: selectedTotals }),
+      width: 80,
+      style: plainStyle(),
+    });
+    assertFits(week, 80);
+    assert.ok(week.join("\n").includes("Activity · Est. cost · 7d"));
+
+    const quarterBuckets = makeBuckets(today, 90, [1, 0, 3, 5, 2, 4, 1, 0]);
+    assert.equal(quarterBuckets.length, 30);
+    const quarter = renderTimelineBody({
+      today,
+      rangeDays: 90,
+      metric: "sessions",
+      buckets: quarterBuckets,
+      selectedIndex: 0,
+      periodStats: periodStats(addDays(today, -89), today, { totals: totalsFixture }),
+      selectedStats: periodStats(quarterBuckets[0].fromDay, quarterBuckets[0].toDay, { totals: selectedTotals }),
+      width: 100,
+      style: plainStyle(),
+    });
+    assertFits(quarter, 100);
+    assert.ok(quarter.join("\n").includes("Activity · Sessions · 90d"));
+    assert.ok(quarter.join("\n").includes(formatDayRange(quarterBuckets[0].fromDay, quarterBuckets[0].toDay)));
+  });
+
+  it("does not fabricate cost or usage when those values are unavailable", () => {
+    const deterministic = periodStats(today, today, {
+      totals: totals({ sessions: 2, prompts: 3, usageRecords: 2, costRecords: 0 }),
+      importedSessions: 1,
+    });
+    const buckets = makeBuckets(today, 7, [0, 0, 0, 0, 0, 0, 0]).map((bucket) => ({ ...bucket, value: 0 }));
+    const lines = renderTimelineBody({
+      today,
+      rangeDays: 7,
+      metric: "cost",
+      buckets,
+      selectedIndex: 6,
+      periodStats: deterministic,
+      selectedStats: periodStats(today, today, { totals: totals({ sessions: 1, usageRecords: 1, costRecords: 0 }) }),
+      width: 100,
+      style: plainStyle(),
+    });
+    const text = lines.join("\n");
+    assertFits(lines, 100);
+    assert.ok(text.includes("est. cost —"));
+    assert.ok(text.includes("cost unavailable"));
+    assert.ok(!text.includes("$0.00"));
+    assert.ok(text.includes("usage unavailable"));
+    assert.ok(text.includes("1 imported session"));
+
+    const empty = renderTimelineBody({
+      today,
+      rangeDays: 7,
+      metric: "tokens",
+      buckets,
+      selectedIndex: 6,
+      periodStats: periodStats(addDays(today, -6), today, { totals: totals({ sessions: 1 }) }),
+      selectedStats: periodStats(today, today, { totals: totals({ sessions: 1 }) }),
+      width: 80,
+      style: plainStyle(),
+    });
+    assert.ok(empty.join("\n").includes("no recorded token usage"));
+    assert.ok(empty.join("\n").includes("est. cost —"));
+  });
+
+  it("renders chrome, footer, loading and error panels within width", () => {
+    for (const width of [40, 80, 120]) {
+      const chrome = renderStatsChrome({ activeTab: "heatmap", scope: "project", width, style: mockStyle("dark") });
+      assertFits(chrome, width);
+      const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle() });
+      assertFits(heatmapFooter, width);
+      assert.ok(heatmapFooter.join(" ").includes("day"));
+      assert.ok(heatmapFooter.join(" ").includes("esc"));
+      const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle() });
+      assertFits(timelineFooter, width);
+      assert.ok(timelineFooter.join(" ").includes("bucket"));
+      assert.ok(timelineFooter.join(" ").includes("range"));
+      assert.ok(timelineFooter.join(" ").includes("esc"));
+      const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
+      assertFits(loading, width);
+      assert.ok(stripAnsi(loading.join("\n")).includes("3/10"));
+      const error = renderErrorPanel({ width, style: plainStyle(), message: "something failed while reading a very long file path" });
+      assertFits(error, width);
+      assert.ok(error.join("\n").includes("something failed"));
+    }
+    assert.ok(formatCompact(1234) === "1.2k");
+    assert.ok(formatCompact(1_200_000) === "1.2m");
+    assert.equal(formatCost(0, 0, 0), "—");
+    assert.equal(formatCost(0.5, 1, 1), "$0.50");
+    assert.equal(formatCost(0.5, 1, 2), "~$0.50");
+    assert.equal(formatPercent(0.655), "66%");
+    assert.equal(formatPercent(0.001), "<1%");
+    assert.equal(nextHeatmapMetric("sessions"), "prompts");
+    assert.equal(nextTimelineMetric("cost"), "tokens");
+    assert.equal(nextTimelineRange(90), 7);
+    assert.equal(timelineMetricValue(dayMetrics({ cacheReadTokens: 5, cacheWriteTokens: 2 }), "cacheTokens"), 7);
+  });
+
+  it("keeps visible content stable and uses theme-specific styling for light and dark themes", () => {
+    const days: Record<string, DayMetrics> = {
+      [today]: dayMetrics({ sessions: 2, prompts: 3, toolCalls: 1, inputTokens: 5000, outputTokens: 1000, cost: 0.25, usageRecords: 1, costRecords: 1 }),
+      [addDays(today, -1)]: dayMetrics({ sessions: 1, prompts: 1, toolCalls: 2, inputTokens: 2000 }),
+    };
+    const dayStats = totals({ sessions: 2, prompts: 3, toolCalls: 1, inputTokens: 5000, outputTokens: 1000, cost: 0.25, usageRecords: 1, costRecords: 1 });
+    const heatmapOptions = {
+      today,
+      selectedDay: today,
+      days,
+      metric: "tokens" as const,
+      dayStats,
+      width: 80,
+    };
+    const plainHeatmap = renderHeatmapBody({ ...heatmapOptions, style: plainStyle() });
+    const darkSubset = renderHeatmapBody({ ...heatmapOptions, style: mockStyle("dark") });
+    const lightSubset = renderHeatmapBody({ ...heatmapOptions, style: mockStyle("light") });
+    assert.notDeepEqual(darkSubset, lightSubset);
+    assert.deepEqual(darkSubset.map(stripAnsi), plainHeatmap);
+    assert.deepEqual(lightSubset.map(stripAnsi), plainHeatmap);
+
+    const chromeDark = renderStatsChrome({ activeTab: "timeline", scope: "all", width: 80, style: mockStyle("dark") });
+    const chromeLight = renderStatsChrome({ activeTab: "timeline", scope: "all", width: 80, style: mockStyle("light") });
+    const calls = { tabs: [] as boolean[] };
+    renderStatsChrome({ activeTab: "timeline", scope: "all", width: 80, style: mockStyle("dark", calls) });
+    assert.deepEqual(calls.tabs, [false, true]);
+    assert.notDeepEqual(chromeDark, chromeLight);
+    assert.deepEqual(chromeDark.map(stripAnsi), chromeLight.map(stripAnsi));
+    assert.ok(stripAnsi(chromeDark.join("\n")).includes("All projects"));
+  });
+
+  it("formats local calendar dates at month and year boundaries", () => {
+    const date = parseDayKey("2026-12-31");
+    assert.equal(date.getFullYear(), 2026);
+    assert.equal(localDateKey(new Date(2026, 11, 31, 23, 59).getTime()), "2026-12-31");
+    assert.equal(formatDayRange("2026-12-30", "2027-01-02"), "Dec 30 – Jan 2");
+    assert.equal(formatDayRange("2026-12-18", "2026-12-20"), "Dec 18–20");
+    assert.equal(formatDayRange("2026-12-18", "2026-12-18"), "Dec 18");
+  });
+});
