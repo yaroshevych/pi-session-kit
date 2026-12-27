@@ -1,6 +1,6 @@
 {
   "name": "pi-session-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Pi extension for archiving, restoring, importing, and analyzing coding-agent sessions",
   "license": "MIT",
   "type": "module",
