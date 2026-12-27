@@ -262,7 +262,7 @@ export function heatmapGrid(today: string, width: number, rangeDays: HeatmapRang
   };
 }
 
-const ANSI_PATTERN = /^(\x1b\[[0-9;?]*[ -/]*[@-~])/;
+const ESCAPE_PATTERN = /^(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07))/;
 
 function sliceVisible(text: string, maxChars: number): string {
   if (maxChars <= 0) return "";
@@ -270,7 +270,7 @@ function sliceVisible(text: string, maxChars: number): string {
   let index = 0;
   let result = "";
   while (index < text.length) {
-    const ansi = ANSI_PATTERN.exec(text.slice(index));
+    const ansi = ESCAPE_PATTERN.exec(text.slice(index));
     if (ansi) {
       result += ansi[0];
       index += ansi[0].length;
@@ -290,7 +290,7 @@ function visibleLength(text: string): number {
   let visible = 0;
   let index = 0;
   while (index < text.length) {
-    const ansi = ANSI_PATTERN.exec(text.slice(index));
+    const ansi = ESCAPE_PATTERN.exec(text.slice(index));
     if (ansi) {
       index += ansi[0].length;
       continue;

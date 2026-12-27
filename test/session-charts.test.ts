@@ -37,6 +37,7 @@ import type {
   DayMetrics,
   PeriodStats,
   TimelineBucket,
+  TimelineMetric,
 } from "../session-analytics.ts";
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)/g;
@@ -688,7 +689,7 @@ describe("session stats rendering", () => {
     assert.ok(!empty.join("\n").includes("cost"));
 
     // Cost is not part of the timeline metric cycle for now.
-    let metric = "sessions" as const;
+    let metric: TimelineMetric = "sessions";
     const seen = new Set<string>();
     for (let index = 0; index < 10; index++) {
       metric = nextTimelineMetric(metric);
@@ -741,6 +742,8 @@ describe("session stats rendering", () => {
       assert.ok(!timelineFooter.join(" ").includes("bucket"));
       assert.ok(!timelineFooter.join(" ").includes("esc"));
       assert.match(stripAnsi(timelineFooter[2]), /^ +pi-session-kit \d+\.\d+\.\d+ \(github\.com\)$/);
+      const narrowFooter = renderStatsFooter({ activeTab: "heatmap", width: 20, style: plainStyle() });
+      assertFits(narrowFooter, 20);
       const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
       assertFits(loading, width);
       assert.ok(stripAnsi(loading.join("\n")).includes("3/10"));
@@ -797,7 +800,7 @@ describe("session stats rendering", () => {
 
     const chromeDark = renderStatsChrome({ activeTab: "timeline", width: 80, style: mockStyle("dark") });
     const chromeLight = renderStatsChrome({ activeTab: "timeline", width: 80, style: mockStyle("light") });
-    const calls = { tabs: [] as boolean[] };
+    const calls = { heat: [] as number[], tabs: [] as boolean[] };
     renderStatsChrome({ activeTab: "timeline", width: 80, style: mockStyle("dark", calls) });
     assert.deepEqual(calls.tabs, [false, true]);
     assert.notDeepEqual(chromeDark, chromeLight);

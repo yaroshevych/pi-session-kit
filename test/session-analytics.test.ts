@@ -260,12 +260,12 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(all.daily[d1].sessions, 1);
     assert.equal(all.daily[d2].sessions, 1);
     assert.equal(all.daily[d3].sessions, 1);
-    assert.equal(all.models.find((row) => row.key === "claude-sonnet").tokens, 405);
-    assert.equal(all.models.find((row) => row.key === "(unknown)").tokens, 55);
-    assert.equal(all.models.find((row) => row.key === "gpt").tokens, 1150);
-    assert.equal(all.providers.find((row) => row.key === "anthropic").tokens, 405);
-    assert.equal(all.projects.find((row) => row.key === cwd).tokens, 1610);
-    assert.equal(all.projects.find((row) => row.key === cwd).sessions, 1);
+    assert.equal(all.models.find((row) => row.key === "claude-sonnet")!.tokens, 405);
+    assert.equal(all.models.find((row) => row.key === "(unknown)")!.tokens, 55);
+    assert.equal(all.models.find((row) => row.key === "gpt")!.tokens, 1150);
+    assert.equal(all.providers.find((row) => row.key === "anthropic")!.tokens, 405);
+    assert.equal(all.projects.find((row) => row.key === cwd)!.tokens, 1610);
+    assert.equal(all.projects.find((row) => row.key === cwd)!.sessions, 1);
 
     const alpha = aggregatePeriod([session], { fromDay: d1, toDay: d3, projectCwd: cwd });
     assert.equal(alpha.totals.sessions, 1);
@@ -286,7 +286,7 @@ describe("session analytics extraction and aggregation", () => {
     const both = aggregatePeriod([session, scanned(beta, "beta.jsonl")], { fromDay: d1, toDay: d3 });
     assert.equal(both.totals.sessions, 2);
     assert.equal(both.projects.length, 2);
-    assert.equal(both.projects.find((row) => row.key === "/work/beta").tokens, 15);
+    assert.equal(both.projects.find((row) => row.key === "/work/beta")!.tokens, 15);
   });
 
   it("handles missing usage, malformed lines, and undated events without fabricating values", async () => {
@@ -383,6 +383,7 @@ describe("session analytics extraction and aggregation", () => {
     const stats = aggregatePeriod([scanned(analytics, file)], { fromDay: dayKey, toDay: dayKey });
     assert.equal(stats.totals.sessions, 1);
     assert.equal(stats.totals.usageRecords, 1);
+    assert.equal(stats.totals.costRecords, 0);
     assert.equal(stats.importedSessions, 1);
     assert.equal(totalTokens(stats.totals), 110);
   });

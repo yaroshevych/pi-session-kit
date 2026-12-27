@@ -478,7 +478,9 @@ function parseSessionLines(
         if (imported) {
           const parsed = parseUsage(message.usage);
           if (parsed && parsed.input + parsed.output + parsed.cacheRead + parsed.cacheWrite > 0) {
-            addUsage(day, historical, message.usage, "", "");
+            const tokenUsage: Record<string, unknown> = { ...(message.usage as Record<string, unknown>) };
+            delete tokenUsage.cost;
+            addUsage(day, historical, tokenUsage, "", "");
           }
           return;
         }
@@ -855,7 +857,7 @@ function matchesProject(session: ScannedSession, projectCwd?: string | null): bo
   return resolve(session.analytics.cwd) === resolve(projectCwd);
 }
 
-function metricValueFromTotal(metrics: Pick<BaseMetrics, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens">, metric: TimelineMetric): number {
+function metricValueFromTotal(metrics: Pick<BaseMetrics, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "cost">, metric: TimelineMetric): number {
   switch (metric) {
     case "tokens": return totalTokens(metrics);
     case "inputTokens": return metrics.inputTokens;
