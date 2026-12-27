@@ -311,6 +311,24 @@ function joinLeftRight(left: DisplayPart, right: DisplayPart, width: number, sty
   return `${left.styled}${" ".repeat(gap)}${right.styled}`;
 }
 
+function centerWithRight(center: DisplayPart, right: DisplayPart, width: number): string {
+  const rightStart = width - right.plain.length;
+  const fullPad = Math.max(0, Math.floor((width - center.plain.length) / 2));
+  if (fullPad + center.plain.length < rightStart) {
+    return `${" ".repeat(fullPad)}${center.styled}${" ".repeat(rightStart - fullPad - center.plain.length)}${right.styled}`;
+  }
+  const leftWidth = width - right.plain.length - 1;
+  if (center.plain.length <= leftWidth) {
+    const pad = Math.floor((leftWidth - center.plain.length) / 2);
+    const gap = leftWidth - pad - center.plain.length;
+    return `${" ".repeat(pad)}${center.styled}${" ".repeat(gap + 1)}${right.styled}`;
+  }
+  if (center.plain.length <= width) {
+    return `${" ".repeat(Math.floor((width - center.plain.length) / 2))}${center.styled}`;
+  }
+  return truncatePlainStyled(center, width);
+}
+
 function packNotes(notes: string[], width: number): string[] {
   const lines: string[] = [];
   let current = "";
@@ -485,7 +503,7 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
     plain: "tab switch",
     styled: `${style.bold(style.text("tab"))} ${style.muted("switch")}`,
   };
-  const tabsLine = clampAnsi(joinLeftRight({ plain: tabsPlain, styled: tabs }, switchHint, width, style), width);
+  const tabsLine = clampAnsi(centerWithRight({ plain: tabsPlain, styled: tabs }, switchHint, width), width);
   const rule = style.rule("─".repeat(Math.max(1, width)));
   return [rule, titleLine, rule, tabsLine];
 }
@@ -525,11 +543,12 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   const { today, rangeDays, days, metric, periodStats, width, style } = options;
   const grid = heatmapGrid(today, width, rangeDays);
   const lines: string[] = [];
+  lines.push("");
 
   const focusedMetric = options.focusedMetric ?? null;
   const metricTabs = HEATMAP_METRICS.map((m) => tabPart(m === metric, focusedMetric === m, HEATMAP_LABELS[m], style));
-  const leftPlain = `Activity ${metricTabs.map((part) => part.plain).join("")}`;
-  const leftStyled = `${style.muted("Activity")} ${metricTabs.map((part) => part.styled).join("")}`;
+  const leftPlain = metricTabs.map((part) => part.plain).join("");
+  const leftStyled = metricTabs.map((part) => part.styled).join("");
 
   const rightPlain = "m metric";
   const rightStyled = `${style.bold(style.text("m"))} ${style.muted("metric")}`;
@@ -540,9 +559,9 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   } else {
     const barMetric = focusedMetric ?? metric;
     const activeTab = tabPart(barMetric === metric, true, HEATMAP_LABELS[barMetric], style);
-    const compactPlain = `Activity ${activeTab.plain}`;
+    const compactPlain = activeTab.plain;
     if (compactPlain.length <= leftMax) {
-      leftPart = { plain: compactPlain, styled: `${style.muted("Activity")} ${activeTab.styled}` };
+      leftPart = { plain: compactPlain, styled: activeTab.styled };
     } else {
       leftPart = activeTab.plain.length <= leftMax
         ? activeTab
@@ -552,7 +571,7 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
           };
     }
   }
-  lines.push(joinLeftRight(leftPart, { plain: rightPlain, styled: rightStyled }, width, style));
+  lines.push(centerWithRight(leftPart, { plain: rightPlain, styled: rightStyled }, width));
   lines.push("");
   lines.push("");
 

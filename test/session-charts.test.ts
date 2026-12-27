@@ -247,12 +247,17 @@ describe("session stats rendering", () => {
     const visible = lines.map(stripAnsi);
     const text = visible.join("\n");
     assertFits(lines, 80);
-    assert.ok(text.includes("Activity"));
+    assert.ok(!text.includes("Activity"));
     assert.ok(text.includes("Sessions"));
     assert.ok(text.includes("Prompts"));
     assert.ok(text.includes("Tokens"));
     assert.ok(text.includes("Tool calls"));
     assert.ok(text.includes("m metric"));
+    const metricLine = visible.find((line) => line.includes("Tool calls"));
+    assert.ok(metricLine);
+    assert.ok(metricLine!.startsWith(" ".repeat(20) + " Tokens"));
+    assert.ok(!metricLine!.includes("Activity"));
+    assert.ok(metricLine!.endsWith("m metric"));
     assert.ok(text.includes("1y · Dec 27, 2025 – Dec 26, 2026"));
     // Two centered columns under the heatmap.
     assert.ok(text.includes("sessions 4"));
@@ -352,7 +357,7 @@ describe("session stats rendering", () => {
           assert.ok(narrow.join("\n").includes("Prompts"));
         }
         if (width >= 40 && rangeDays === 30) {
-          assert.ok(narrow.join("\n").includes("Activity"));
+          assert.ok(!narrow.join("\n").includes("Activity"));
         }
       }
     }
@@ -550,8 +555,13 @@ describe("session stats rendering", () => {
       assert.ok(stripAnsi(chrome[1]).startsWith("Session-kit stats"));
       assert.ok(stripAnsi(chrome[1]).endsWith("esc close"));
       assert.equal(stripAnsi(chrome[2]), "─".repeat(width));
-      assert.ok(stripAnsi(chrome[3]).startsWith(" 1 Heatmap"));
-      assert.ok(stripAnsi(chrome[3]).endsWith("tab switch"));
+      const tabsLine = stripAnsi(chrome[3]);
+      const tabsText = " 1 Heatmap  2 Timeline ";
+      assert.ok(tabsLine.includes(tabsText));
+      assert.ok(tabsLine.endsWith("tab switch"));
+      if (width === 80) {
+        assert.ok(tabsLine.startsWith(`${" ".repeat(Math.floor((width - tabsText.length) / 2))}${tabsText}`));
+      }
       assert.equal(chrome.length, 4);
       const mainFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "main" });
       assertFits(mainFooter, width);
