@@ -23,9 +23,9 @@ Explore sessions, prompts, tool calls, and token usage over 30 days, 90 days, or
 
 Includes active, archived, and imported sessions. No double-counting, database, daemon, or network requests.
 
-<img width="1162" height="668" alt="heatmap" src="https://github.com/user-attachments/assets/ce98e1f6-9e11-423e-9fb1-c4b795f5598d" />
+![Heatmap](https://github.com/user-attachments/assets/ce98e1f6-9e11-423e-9fb1-c4b795f5598d)
 
-<img width="1162" height="668" alt="timeline" src="https://github.com/user-attachments/assets/c238426a-431f-4c0f-8eb0-eb072d33586a" />
+![Timeline](https://github.com/user-attachments/assets/c238426a-431f-4c0f-8eb0-eb072d33586a)
 
 ## Session management
 
