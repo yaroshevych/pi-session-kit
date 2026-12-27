@@ -194,7 +194,7 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
     assert.ok(message.includes("1 sessions"), message);
     assert.ok(message.includes("1 prompts"), message);
     assert.ok(message.includes("120 tokens"), message);
-    assert.ok(message.includes("est. cost $0.50"), message);
+    assert.ok(!message.includes("est. cost"), message);
     const response = await promptResponse;
     assert.equal(response.success, true);
     assert.equal(response.data.disposition, "handled");

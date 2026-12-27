@@ -456,6 +456,49 @@ describe("session analytics extraction and aggregation", () => {
     assert.deepEqual(daysInRange("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
   });
 
+  it("derives streaks, session duration, peak tokens, and busiest day for the period", async () => {
+    const day1 = localMs(2026, 6, 10, 9, 0);
+    const day2 = localMs(2026, 6, 11, 12, 15);
+    const d1 = localDateKey(day1);
+    const d2 = localDateKey(day2);
+    const day4 = localMs(2026, 6, 13, 10, 0);
+    const cwd = "/work/derived";
+    const a = await extractSessionAnalyticsFile(await sandbox.writePiSession({
+      cwd,
+      name: "a.jsonl",
+      content: jsonl(header("derived-a", cwd, day1), [
+        userEntry(day1),
+        assistantEntry(localMs(2026, 6, 10, 10, 30), { input: 100, output: 10, cost: 0.1 }),
+        userEntry(localMs(2026, 6, 11, 11, 0)),
+        assistantEntry(day2, { input: 500, output: 50, cacheRead: 100, cost: 0.5 }),
+      ]),
+    }));
+    const b = await extractSessionAnalyticsFile(await sandbox.writePiSession({
+      cwd,
+      name: "b.jsonl",
+      content: jsonl(header("derived-b", cwd, day2), [
+        userEntry(localMs(2026, 6, 11, 8, 0)),
+        assistantEntry(localMs(2026, 6, 11, 8, 30), { input: 200, output: 20, cost: 0.2 }),
+      ]),
+    }));
+    const c = await extractSessionAnalyticsFile(await sandbox.writePiSession({
+      cwd,
+      name: "c.jsonl",
+      content: jsonl(header("derived-c", cwd, day4), [
+        userEntry(localMs(2026, 6, 13, 9, 0)),
+        assistantEntry(day4, { input: 1000, output: 100, cost: 1 }),
+      ]),
+    }));
+    const sessions = [scanned(a, "a"), scanned(b, "b"), scanned(c, "c")];
+    const stats = aggregatePeriod(sessions, { fromDay: d1, toDay: localDateKey(day4) });
+    assert.equal(stats.longestStreakDays, 2);
+    assert.equal(stats.longestSessionMs, day2 - day1);
+    assert.equal(stats.peakDayTokens, 1100);
+    assert.equal(stats.busiestDaySessions, 2);
+    assert.equal(stats.daily[d2].sessions, 2);
+    assert.equal(stats.daily[d2].prompts, 2);
+  });
+
   it("deduplicates restored sessions and prefers the uncompressed copy", async () => {
     const ts = localMs(2026, 6, 10, 10, 0);
     const day = localDateKey(ts);
@@ -476,7 +519,7 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(await sandbox.exists(zip), true);
     const metadataPath = archiveMetadataPath(zip);
     const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-    assert.equal(metadata.statsVersion, 1);
+    assert.equal(metadata.statsVersion, 2);
     assert.equal(metadata.analytics.sessionId, "s-restored");
     assert.equal(metadata.analytics.days[day].inputTokens, 100);
 

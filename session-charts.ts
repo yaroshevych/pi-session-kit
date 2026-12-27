@@ -76,7 +76,7 @@ export type TimelineBodyOptions = {
 type DisplayPart = { plain: string; styled: string };
 
 const HEATMAP_METRICS: HeatmapMetric[] = ["sessions", "prompts", "tokens", "toolCalls"];
-const TIMELINE_METRICS: TimelineMetric[] = ["tokens", "sessions", "prompts", "inputTokens", "outputTokens", "cacheTokens", "toolCalls", "cost"];
+const TIMELINE_METRICS: TimelineMetric[] = ["tokens", "sessions", "prompts", "inputTokens", "outputTokens", "cacheTokens", "toolCalls"];
 const HEATMAP_LABELS: Record<HeatmapMetric, string> = {
   sessions: "Sessions",
   prompts: "Prompts",
@@ -188,6 +188,18 @@ export function formatPercent(share: number): string {
   return `${Math.round(pct)}%`;
 }
 
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  const totalMinutes = Math.floor(ms / 60000);
+  if (totalMinutes < 1) return "<1m";
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
+}
+
 export function formatDayRange(fromDay: string, toDay: string): string {
   if (fromDay === toDay) return formatDayShort(fromDay);
   const from = parseDayKey(fromDay);
@@ -199,7 +211,7 @@ export function formatDayRange(fromDay: string, toDay: string): string {
   return `${formatDayShort(fromDay)}, ${from.getFullYear()} – ${formatDayShort(toDay)}, ${to.getFullYear()}`;
 }
 
-export function heatmapGrid(today: string, width: number, rangeDays: HeatmapRange = 90): HeatmapGrid {
+export function heatmapGrid(today: string, width: number, rangeDays: HeatmapRange = 365): HeatmapGrid {
   const rangeEndDay = today;
   const rangeStartDay = addDays(today, -(rangeDays - 1));
   const startDay = addDays(rangeStartDay, -dayOfWeek(rangeStartDay));
@@ -342,7 +354,6 @@ function packParts(parts: DisplayPart[], maxWidth: number, separator = "  ·  ")
 }
 
 function summaryParts(totals: AggregateTotals, style: ChartStyle): DisplayPart[] {
-  const cost = formatCost(totals.cost, totals.costRecords, totals.usageRecords);
   const part = (label: string, value: string): DisplayPart => ({
     plain: `${label} ${value}`,
     styled: `${style.muted(label)} ${style.accent(value)}`,
@@ -355,7 +366,6 @@ function summaryParts(totals: AggregateTotals, style: ChartStyle): DisplayPart[]
     part("in", formatCount(totals.inputTokens)),
     part("out", formatCount(totals.outputTokens)),
     part("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens)),
-    part("est. cost", cost),
   ];
 }
 
@@ -369,18 +379,80 @@ function buildPeriodNotes(periodStats: PeriodStats, width: number, style: ChartS
   if (periodStats.historical.prompts > 0 || historicalTokens > 0 || periodStats.historical.toolCalls > 0) {
     notes.push(`historical copies excluded: ${formatCount(periodStats.historical.prompts)} prompts, ${formatCount(historicalTokens)} tokens, ${formatCount(periodStats.historical.toolCalls)} tools`);
   }
-  if (periodStats.importedSessions > 0) {
-    notes.push(`${formatCount(periodStats.importedSessions)} imported ${periodStats.importedSessions === 1 ? "session" : "sessions"} · usage unavailable`);
-  }
   if (periodStats.totals.missingUsage > 0) {
     notes.push(`${formatCount(periodStats.totals.missingUsage)} ${periodStats.totals.missingUsage === 1 ? "response" : "responses"} without usage`);
   }
-  if (periodStats.totals.usageRecords > 0 && periodStats.totals.costRecords === 0) notes.push("cost unavailable");
-  else if (periodStats.totals.usageRecords > 0 && periodStats.totals.costRecords < periodStats.totals.usageRecords) {
-    notes.push(`cost from ${periodStats.totals.costRecords}/${periodStats.totals.usageRecords} usage records`);
-  }
   if (periodStats.totals.usageRecords === 0 && periodStats.totals.sessions > 0) notes.push("no recorded token usage");
   return packNotes(notes, width).map((line) => style.dim(line));
+}
+
+function centerStyled(plain: string, styled: string, width: number): string {
+  if (plain.length >= width) return clampAnsi(styled, width);
+  const pad = Math.floor((width - plain.length) / 2);
+  return " ".repeat(pad) + styled;
+}
+
+function centerRendered(line: string, width: number): string {
+  const len = visibleLength(line);
+  if (len >= width) return clampAnsi(line, width);
+  return " ".repeat(Math.floor((width - len) / 2)) + line;
+}
+
+function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: ChartStyle): string[] {
+  const totals = periodStats.totals;
+  const row = (label: string, value: string): DisplayPart => ({
+    plain: `${label} ${value}`,
+    styled: `${style.muted(label)} ${style.accent(value)}`,
+  });
+  const columns = [
+    [
+      row("sessions", formatCount(totals.sessions)),
+      row("directories", formatCount(periodStats.projects.length)),
+      row("prompts", formatCount(totals.prompts)),
+      row("tools", formatCount(totals.toolCalls)),
+    ],
+    [
+      row("tokens", formatCount(totalTokens(totals))),
+      row("in", formatCount(totals.inputTokens)),
+      row("out", formatCount(totals.outputTokens)),
+      row("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens)),
+    ],
+    [
+      row("longest streak", `${formatCount(periodStats.longestStreakDays)}d`),
+      row("longest session", formatDuration(periodStats.longestSessionMs)),
+      row("peak day", `${formatCount(periodStats.peakDayTokens)} tokens`),
+      row("busiest day", `${formatCount(periodStats.busiestDaySessions)} sessions`),
+    ],
+  ];
+  const widths = columns.map((column) => Math.max(...column.map((entry) => entry.plain.length)));
+  let gap = 4;
+  let totalWidth = widths.reduce((sum, value) => sum + value, 0) + gap * (columns.length - 1);
+  if (totalWidth > width) {
+    gap = 2;
+    totalWidth = widths.reduce((sum, value) => sum + value, 0) + gap * (columns.length - 1);
+  }
+  const lines: string[] = [];
+  if (totalWidth <= width) {
+    const leftPad = Math.floor((width - totalWidth) / 2);
+    for (let rowIndex = 0; rowIndex < 4; rowIndex++) {
+      let line = " ".repeat(leftPad);
+      for (let colIndex = 0; colIndex < columns.length; colIndex++) {
+        const entry = columns[colIndex][rowIndex];
+        line += entry.styled;
+        if (colIndex < columns.length - 1) {
+          line += " ".repeat(widths[colIndex] - entry.plain.length + gap);
+        }
+      }
+      lines.push(clampAnsi(line, width));
+    }
+  } else {
+    for (const column of columns) {
+      for (const entry of column) {
+        lines.push(clampAnsi(centerStyled(entry.plain, entry.styled, width), width));
+      }
+    }
+  }
+  return lines;
 }
 
 function trims(line: string): string {
@@ -424,7 +496,7 @@ export function renderStatsFooter(options: { activeTab: StatsTab; width: number;
   const styled = style.dim(" ") + chosen
     .map(([key, label]) => formatPair(key, label))
     .join(style.dim(" · "));
-  return [clampAnsi(styled, width)];
+  return ["", clampAnsi(styled, width), style.rule("─".repeat(Math.max(1, width)))];
 }
 
 function heatCellStyle(level: number, char: string, style: ChartStyle): string {
@@ -463,14 +535,14 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     }
   }
   lines.push(joinLeftRight(leftPart, { plain: rightPlain, styled: rightStyled }, width, style));
+  lines.push("");
+  lines.push("");
 
   const rangeLabel = rangeDays === 365 ? "1y" : `${rangeDays}d`;
   const groupNote = grid.groupWeeks > 1 ? ` · ${grid.groupWeeks}w/col` : "";
-  lines.push(style.dim(`${rangeLabel} · ${formatDayRange(grid.rangeStartDay, grid.rangeEndDay)}${groupNote}`));
-  lines.push(...buildSummaryLines(periodStats.totals, width, style));
-  lines.push(...buildPeriodNotes(periodStats, width, style));
+  const rangeText = `${rangeLabel} · ${formatDayRange(grid.rangeStartDay, grid.rangeEndDay)}${groupNote}`;
+  lines.push(centerStyled(rangeText, style.dim(rangeText), width));
 
-  lines.push("");
   lines.push("");
 
   const cellValues: number[][] = Array.from({ length: 7 }, () => new Array(grid.columns).fill(0));
@@ -494,7 +566,10 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     }
   }
 
-  const monthChars = new Array(Math.max(0, width)).fill(" ");
+  const contentWidth = 3 + grid.columns * grid.cellWidth - (grid.cellWidth === 2 && grid.columns > 0 ? 1 : 0);
+  const gridPad = Math.max(0, Math.floor((width - contentWidth) / 2));
+
+  const monthChars = new Array(contentWidth).fill(" ");
   let lastMonthLabelEnd = -1;
   for (let column = 0; column < grid.columns; column++) {
     let day = addDays(grid.startDay, column * grid.groupWeeks * 7);
@@ -510,43 +585,39 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     if (month !== previousMonth) {
       const startColumn = 3 + column * grid.cellWidth;
       const label = MONTH_LABELS[month];
-      if (startColumn > lastMonthLabelEnd && startColumn + label.length <= width) {
+      if (startColumn > lastMonthLabelEnd && startColumn + label.length <= contentWidth) {
         for (let index = 0; index < label.length; index++) monthChars[startColumn + index] = label[index];
         lastMonthLabelEnd = startColumn + label.length;
       }
     }
   }
   const monthLine = trims(monthChars.join(""));
-  if (monthLine) lines.push(style.dim(monthLine));
+  if (monthLine) lines.push(" ".repeat(gridPad) + style.dim(monthLine));
 
   const rowLabels: Record<number, string> = { 1: "Mo", 3: "We", 5: "Fr" };
   for (let row = 0; row < 7; row++) {
     const label = rowLabels[row] ?? "";
-    let line = label ? `${style.muted(label)} ` : "   ";
+    let styledLine = label ? `${style.muted(label)} ` : "   ";
     for (let column = 0; column < grid.columns; column++) {
-      if (!cellHas[row][column]) {
-        line += " ".repeat(grid.cellWidth);
-        continue;
+      let chunk = " ";
+      if (cellHas[row][column]) {
+        const value = cellValues[row][column];
+        const level = value <= 0 || maxValue <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((value / maxValue) * 4)));
+        const char = level === 0 ? "·" : "■";
+        chunk = heatCellStyle(level, char, style);
       }
-      const value = cellValues[row][column];
-      const level = value <= 0 || maxValue <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((value / maxValue) * 4)));
-      const char = level === 0 ? "·" : "■";
-      const styled = heatCellStyle(level, char, style);
-      line += grid.cellWidth === 2 ? `${styled} ` : styled;
+      styledLine += chunk;
+      if (grid.cellWidth === 2 && column < grid.columns - 1) styledLine += " ";
     }
-    lines.push(trims(line));
+    lines.push(" ".repeat(gridPad) + trims(styledLine));
   }
-
-  const legendParts: string[] = [style.dim("   Less ")];
-  for (let level = 0; level <= 4; level++) {
-    legendParts.push(heatCellStyle(level, level === 0 ? "·" : "■", style));
-    if (level < 4) legendParts.push(" ");
-  }
-  legendParts.push(style.dim(" More"));
-  lines.push(legendParts.join(""));
 
   lines.push("");
   lines.push("");
+
+  lines.push(...renderHeatmapColumns(periodStats, width, style));
+  const notes = buildPeriodNotes(periodStats, width, style);
+  for (const note of notes) lines.push(centerRendered(note, width));
 
   return lines.map((line) => clampAnsi(line, width));
 }
@@ -626,7 +697,6 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   const selectedBucket = buckets[clampIndex];
   const bucketLabel = formatDayRange(selectedBucket.fromDay, selectedBucket.toDay);
   const st = selectedStats.totals;
-  const bucketCost = formatCost(st.cost, st.costRecords, st.usageRecords);
   const bucketTokens = totalTokens(st);
   lines.push("");
   lines.push(fitParts([
@@ -635,7 +705,6 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
     { plain: `${formatCount(st.prompts)} prompts`, styled: `${style.muted("prompts ")}${style.accent(formatCount(st.prompts))}` },
     { plain: `${formatCount(st.toolCalls)} tools`, styled: `${style.muted("tools ")}${style.accent(formatCount(st.toolCalls))}` },
     { plain: `${formatCount(bucketTokens)} tokens`, styled: `${style.muted("tokens ")}${style.accent(formatCount(bucketTokens))}` },
-    { plain: `est. cost ${bucketCost}`, styled: `${style.muted("est. cost ")}${style.accent(bucketCost)}` },
   ], width - 1, "  ·  "));
 
   lines.push("");

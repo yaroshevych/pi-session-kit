@@ -93,7 +93,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let focusedMainTab: StatsTab = "heatmap";
   let focusedMetric: HeatmapMetric = "sessions";
   let heatmapMetric: HeatmapMetric = "sessions";
-  let heatmapRange: HeatmapRange = 90;
+  let heatmapRange: HeatmapRange = 365;
   let timelineMetric: TimelineMetric = "sessions";
   let timelineRange: 7 | 30 | 90 = 30;
   let timelineSelectedIndex = 29;
@@ -244,7 +244,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         ...chrome,
         ...body,
         ...(warningsLine ? ["", warningsLine] : []),
-        ...(tab === "timeline" ? [""] : []),
         ...footer,
       ];
       return lines.map((line) => truncateToWidth(line, width));

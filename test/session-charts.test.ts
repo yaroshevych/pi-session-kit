@@ -11,6 +11,7 @@ import {
   formatCompact,
   formatCost,
   formatDayRange,
+  formatDuration,
   formatPercent,
   heatmapGrid,
   nextHeatmapMetric,
@@ -157,6 +158,10 @@ function periodStats(fromDay: string, toDay: string, overrides: Partial<PeriodSt
     fromDay,
     toDay,
     totals: totals(),
+    longestStreakDays: 0,
+    longestSessionMs: 0,
+    peakDayTokens: 0,
+    busiestDaySessions: 0,
     daily: {},
     historical: baseMetrics(),
     historicalDaily: {},
@@ -187,7 +192,7 @@ function makeBuckets(today: string, range: 7 | 30 | 90, values: number[]): Timel
 describe("session stats rendering", () => {
   const today = "2026-12-26";
 
-  it("renders a range-aware heatmap with metric tabs, period stats, and breathing room", () => {
+  it("renders a 1y default-style heatmap with centered grid and three-column stats", () => {
     const days: Record<string, DayMetrics> = {};
     days[today] = dayMetrics({
       sessions: 4,
@@ -223,12 +228,17 @@ describe("session stats rendering", () => {
       }),
       historical: baseMetrics({ prompts: 2, toolCalls: 1, inputTokens: 5_000 }),
       importedSessions: 1,
+      projects: [row("/work/demo", 1000, 1)],
+      longestStreakDays: 14,
+      longestSessionMs: (3 * 24 + 14) * 60 * 60 * 1000,
+      peakDayTokens: 123_000_000,
+      busiestDaySessions: 55,
     });
     const calls = { heat: [] as number[], tabs: [] as boolean[] };
     const styled = mockStyle("dark", calls);
     const lines = renderHeatmapBody({
       today,
-      rangeDays: 90,
+      rangeDays: 365,
       days,
       metric: "tokens",
       periodStats: heatPeriod,
@@ -244,19 +254,27 @@ describe("session stats rendering", () => {
     assert.ok(text.includes("Tokens"));
     assert.ok(text.includes("Tool calls"));
     assert.ok(text.includes("m metric"));
-    assert.ok(text.includes("90d · "));
+    assert.ok(text.includes("1y · Dec 27, 2025 – Dec 26, 2026"));
+    // Two centered columns under the heatmap.
     assert.ok(text.includes("sessions 4"));
+    assert.ok(text.includes("directories 1"));
     assert.ok(text.includes("prompts 6"));
     assert.ok(text.includes("tools 8"));
     assert.ok(text.includes("tokens 165k"));
     assert.ok(text.includes("in 120k"));
     assert.ok(text.includes("out 30k"));
     assert.ok(text.includes("cache 15k"));
-    assert.ok(text.includes("est. cost ~$1.25"));
+    assert.ok(text.includes("longest streak 14d"));
+    assert.ok(text.includes("longest session 3d 14h"));
+    assert.ok(text.includes("peak day 123m tokens"));
+    assert.ok(text.includes("busiest day 55 sessions"));
+    assert.ok(!text.includes("cost"));
+    assert.ok(!text.includes("Less"));
+    assert.ok(!text.includes("More"));
     assert.ok(text.includes("historical copies excluded"));
-    assert.ok(text.includes("1 imported session · usage unavailable"));
+    assert.ok(!text.includes("imported"));
     assert.ok(text.includes("response without usage"));
-    assert.ok(text.includes("cost from 3/4 usage records"));
+    assert.ok(!text.includes("cost"));
     assert.ok(!text.includes(formatDayLong(today)));
     assert.ok(calls.heat.includes(0));
     assert.ok(calls.heat.includes(1));
@@ -264,15 +282,39 @@ describe("session stats rendering", () => {
     assert.ok(calls.heat.includes(3));
     assert.ok(calls.heat.includes(4));
 
-    // At least two empty lines above and below the heatmap grid.
-    const legendIndex = visible.findIndex((line) => line.includes("Less"));
-    assert.ok(legendIndex > 0);
-    assert.equal(visible[legendIndex + 1], "");
-    assert.equal(visible[legendIndex + 2], "");
-    const monthIndex = visible.findIndex((line) => /^   [A-Z][a-z]{2}/.test(line));
-    assert.ok(monthIndex >= 2);
+    // Range label and grid are horizontally centered.
+    const rangeText = "1y · Dec 27, 2025 – Dec 26, 2026";
+    const rangeIndex = visible.findIndex((line) => line.includes(rangeText));
+    assert.ok(rangeIndex >= 0);
+    assert.equal(visible[rangeIndex], " ".repeat(Math.floor((80 - rangeText.length) / 2)) + rangeText);
+    assert.equal(visible[rangeIndex - 1], "");
+    assert.equal(visible[rangeIndex - 2], "");
+    assert.equal(visible[rangeIndex + 1], "");
+    const monthIndex = visible.findIndex((line, index) => index > rangeIndex && visible[index - 1] === "" && /[A-Z][a-z]{2}/.test(line));
+    assert.ok(monthIndex > rangeIndex);
+    const grid = heatmapGrid(today, 80, 365);
+    const contentWidth = 3 + grid.columns * grid.cellWidth - (grid.cellWidth === 2 && grid.columns > 0 ? 1 : 0);
+    const gridPad = Math.floor((80 - contentWidth) / 2);
+    assert.ok(visible[monthIndex].startsWith(" ".repeat(gridPad + 3)));
+    const moLine = visible.slice(monthIndex + 1, monthIndex + 8).find((line) => line.trimStart().startsWith("Mo "));
+    assert.ok(moLine);
+    assert.ok(moLine.startsWith(" ".repeat(gridPad) + "Mo "));
+
+    // One empty line above the grid and two below it.
     assert.equal(visible[monthIndex - 1], "");
-    assert.equal(visible[monthIndex - 2], "");
+    assert.equal(visible[monthIndex - 2].includes(rangeText), true);
+    assert.equal(visible[monthIndex + 8], "");
+    assert.equal(visible[monthIndex + 9], "");
+
+    // Stats columns are centered and appear after the heatmap.
+    const statLine = visible.find((line) => line.includes("sessions 4") && line.includes("tokens 165k") && line.includes("longest streak 14d"));
+    assert.ok(statLine);
+    assert.ok(statLine.startsWith(" ".repeat(Math.floor((80 - (14 + 4 + 11 + 4 + 23)) / 2))));
+    assert.ok(statLine.indexOf("sessions 4") < statLine.indexOf("tokens 165k"));
+    assert.ok(statLine.indexOf("tokens 165k") < statLine.indexOf("longest streak 14d"));
+    const statLine2 = visible.find((line) => line.includes("directories 1") && line.includes("in 120k") && line.includes("longest session 3d 14h"));
+    assert.ok(statLine2);
+    assert.ok(visible.findIndex((line) => line.includes("sessions 4")) > monthIndex + 7);
 
     // Ranges and widths adapt.
     const g30 = heatmapGrid(today, 80, 30);
@@ -302,9 +344,9 @@ describe("session stats rendering", () => {
           style: plainStyle(),
         });
         assertFits(narrow, width);
-        const grid = heatmapGrid(today, width, rangeDays);
-        assert.ok(grid.columns >= 1);
-        assert.ok(3 + grid.columns * grid.cellWidth <= width);
+        const narrowGrid = heatmapGrid(today, width, rangeDays);
+        assert.ok(narrowGrid.columns >= 1);
+        assert.ok(3 + narrowGrid.columns * narrowGrid.cellWidth <= width);
         if (width >= 24 && rangeDays === 30) {
           assert.ok(narrow.join("\n").includes("Prompts"));
         }
@@ -381,7 +423,6 @@ describe("session stats rendering", () => {
       assert.ok(text.includes("prompts 318"));
       if (width >= 80) {
         assert.ok(text.includes("tools 962"));
-        assert.ok(text.includes("est. cost ~$4.18"));
         assert.ok(text.includes("tokens 1.8m"));
         assert.ok(text.includes("Models"));
         assert.ok(text.includes("Providers"));
@@ -407,9 +448,9 @@ describe("session stats rendering", () => {
     assert.ok(text.includes("▸"));
     assert.ok(text.includes(formatDayRange(buckets[selectedIndex].fromDay, buckets[selectedIndex].toDay)));
     assert.ok(text.includes("historical copies excluded: 3 prompts, 60k tokens, 2 tools"));
-    assert.ok(text.includes("2 imported sessions · usage unavailable"));
+    assert.ok(!text.includes("imported"));
     assert.ok(text.includes("1 response without usage"));
-    assert.ok(text.includes("cost from 40/42 usage records"));
+    assert.ok(!text.includes("cost"));
     assert.ok(text.includes("claude-sonnet 65%"));
     assert.ok(text.includes("gemini-pro 8%"));
     assert.ok(text.includes("anthropic 81%"));
@@ -420,7 +461,7 @@ describe("session stats rendering", () => {
     const week = renderTimelineBody({
       today,
       rangeDays: 7,
-      metric: "cost",
+      metric: "sessions",
       buckets: weekBuckets,
       selectedIndex: 6,
       periodStats: periodStats(addDays(today, -6), today, { totals: totalsFixture }),
@@ -429,7 +470,7 @@ describe("session stats rendering", () => {
       style: plainStyle(),
     });
     assertFits(week, 80);
-    assert.ok(week.join("\n").includes("Activity · Est. cost · 7d"));
+    assert.ok(week.join("\n").includes("Activity · Sessions · 7d"));
 
     const quarterBuckets = makeBuckets(today, 90, [1, 0, 3, 5, 2, 4, 1, 0]);
     assert.equal(quarterBuckets.length, 30);
@@ -449,7 +490,7 @@ describe("session stats rendering", () => {
     assert.ok(quarter.join("\n").includes(formatDayRange(quarterBuckets[0].fromDay, quarterBuckets[0].toDay)));
   });
 
-  it("does not fabricate cost or usage when those values are unavailable", () => {
+  it("does not show cost estimates or fabricate usage when values are unavailable", () => {
     const deterministic = periodStats(today, today, {
       totals: totals({ sessions: 2, prompts: 3, usageRecords: 2, costRecords: 0 }),
       importedSessions: 1,
@@ -458,7 +499,7 @@ describe("session stats rendering", () => {
     const lines = renderTimelineBody({
       today,
       rangeDays: 7,
-      metric: "cost",
+      metric: "tokens",
       buckets,
       selectedIndex: 6,
       periodStats: deterministic,
@@ -468,11 +509,10 @@ describe("session stats rendering", () => {
     });
     const text = lines.join("\n");
     assertFits(lines, 100);
-    assert.ok(text.includes("est. cost —"));
-    assert.ok(text.includes("cost unavailable"));
-    assert.ok(!text.includes("$0.00"));
-    assert.ok(text.includes("usage unavailable"));
-    assert.ok(text.includes("1 imported session"));
+    assert.ok(!text.includes("$"));
+    assert.ok(!text.includes("cost"));
+    assert.ok(!text.includes("imported"));
+    assert.ok(!text.includes("usage unavailable"));
 
     const empty = renderTimelineBody({
       today,
@@ -486,7 +526,16 @@ describe("session stats rendering", () => {
       style: plainStyle(),
     });
     assert.ok(empty.join("\n").includes("no recorded token usage"));
-    assert.ok(empty.join("\n").includes("est. cost —"));
+    assert.ok(!empty.join("\n").includes("cost"));
+
+    // Cost is not part of the timeline metric cycle for now.
+    let metric = "sessions" as const;
+    const seen = new Set<string>();
+    for (let index = 0; index < 10; index++) {
+      metric = nextTimelineMetric(metric);
+      seen.add(metric);
+    }
+    assert.ok(!seen.has("cost"));
   });
 
   it("renders chrome, footer, loading and error panels within width", () => {
@@ -498,9 +547,11 @@ describe("session stats rendering", () => {
       assert.ok(!stripAnsi(chrome.join(" ")).includes("All projects"));
       const mainFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "main" });
       assertFits(mainFooter, width);
+      assert.equal(mainFooter[0], "");
       assert.ok(mainFooter.join(" ").includes("tabs"));
       assert.ok(mainFooter.join(" ").includes("enter"));
       assert.ok(mainFooter.join(" ").includes("esc"));
+      assert.ok(mainFooter[mainFooter.length - 1].startsWith("───"));
       const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "sub" });
       assertFits(heatmapFooter, width);
       if (width >= 80) assert.ok(heatmapFooter.join(" ").includes("range"));
@@ -523,6 +574,10 @@ describe("session stats rendering", () => {
     assert.equal(formatCost(0, 0, 0), "—");
     assert.equal(formatCost(0.5, 1, 1), "$0.50");
     assert.equal(formatCost(0.5, 1, 2), "~$0.50");
+    assert.equal(formatDuration((3 * 24 + 14) * 60 * 60 * 1000), "3d 14h");
+    assert.equal(formatDuration((5 * 60 + 30) * 60 * 1000), "5h 30m");
+    assert.equal(formatDuration(45 * 60 * 1000), "45m");
+    assert.equal(formatDuration(0), "—");
     assert.equal(formatPercent(0.655), "66%");
     assert.equal(formatPercent(0.001), "<1%");
     assert.equal(nextHeatmapMetric("sessions"), "prompts");

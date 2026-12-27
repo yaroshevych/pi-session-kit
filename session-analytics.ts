@@ -4,7 +4,7 @@ import { createReadStream, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { SessionKitPaths } from "./session-core.ts";
 
-export const STATS_VERSION = 1;
+export const STATS_VERSION = 2;
 export const IMPORTED_MARKER = "imported";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -51,6 +51,8 @@ export type BucketCell = {
 export type DayBucket = DayMetrics & {
   models: Record<string, BucketCell>;
   providers: Record<string, BucketCell>;
+  firstEventMs?: number;
+  lastEventMs?: number;
 };
 
 export type SessionAnalytics = {
@@ -123,6 +125,10 @@ export type PeriodStats = {
   fromDay: string;
   toDay: string;
   totals: AggregateTotals;
+  longestStreakDays: number;
+  longestSessionMs: number;
+  peakDayTokens: number;
+  busiestDaySessions: number;
   daily: Record<string, DayMetrics>;
   historical: HistoricalTotals;
   historicalDaily: Record<string, BaseMetrics>;
@@ -350,8 +356,12 @@ function parseSessionLines(
     return cell;
   };
 
-  const addActive = (day: string, historical: boolean): void => {
-    if (!historical) activeDays.add(day);
+  const addActive = (day: string, historical: boolean, time: number): void => {
+    if (historical) return;
+    activeDays.add(day);
+    const bucket = getDay(day);
+    if (bucket.firstEventMs === undefined || time < bucket.firstEventMs) bucket.firstEventMs = time;
+    if (bucket.lastEventMs === undefined || time > bucket.lastEventMs) bucket.lastEventMs = time;
   };
 
   const addUsage = (day: string, historical: boolean, usage: unknown, provider: string, model: string): boolean => {
@@ -447,13 +457,13 @@ function parseSessionLines(
       const message = entry.message as Record<string, unknown>;
       const role = message.role;
       if (role === "user") {
-        addActive(day, historical);
+        addActive(day, historical, time);
         if (historical) getHistorical(day).prompts += 1;
         else getDay(day).prompts += 1;
         return;
       }
       if (role === "assistant") {
-        addActive(day, historical);
+        addActive(day, historical, time);
         const imported = isImportedAssistant(message);
         if (imported) analytics.imported = true;
         const provider = imported ? "" : typeof message.provider === "string" ? message.provider : "";
@@ -476,19 +486,19 @@ function parseSessionLines(
         return;
       }
       if (role === "toolResult") {
-        addActive(day, historical);
+        addActive(day, historical, time);
         if (message.usage) addUsage(day, historical, message.usage, "", "");
         return;
       }
       if (role === "bashExecution") {
-        addActive(day, historical);
+        addActive(day, historical, time);
         return;
       }
       return;
     }
 
     if (entry.type === "compaction" || entry.type === "branch_summary") {
-      addActive(day, historical);
+      addActive(day, historical, time);
       if (entry.usage) {
         const provider = typeof entry.provider === "string" ? entry.provider : "";
         const model = typeof entry.model === "string" ? entry.model : "";
@@ -498,7 +508,7 @@ function parseSessionLines(
     }
 
     if (entry.type === "usage") {
-      addActive(day, historical);
+      addActive(day, historical, time);
       if (entry.usage) {
         const provider = typeof entry.provider === "string" ? entry.provider : "";
         const model = typeof entry.model === "string" ? entry.model : "";
@@ -915,6 +925,7 @@ export function aggregatePeriod(
   const projectMap = new Map<string, GroupAccumulator>();
   const rangeSessionIds = new Set<string>();
   const importedIds = new Set<string>();
+  let longestSessionMs = 0;
 
   const mergeCell = (acc: GroupAccumulator, cell: BucketCell, sessionId: string): void => {
     acc.inputTokens += cell.inputTokens;
@@ -931,10 +942,18 @@ export function aggregatePeriod(
     if (!matchesProject(session, options.projectCwd)) continue;
     const { analytics } = session;
     let sessionActive = false;
+    let sessionFirstMs: number | undefined;
+    let sessionLastMs: number | undefined;
     for (const [day, bucket] of Object.entries(analytics.days)) {
       if (day < options.fromDay || day > options.toDay) continue;
       if (bucket.sessions === 0 && bucket.prompts === 0 && bucket.toolCalls === 0 && bucket.usageRecords === 0) continue;
       sessionActive = true;
+      if (bucket.firstEventMs !== undefined && (sessionFirstMs === undefined || bucket.firstEventMs < sessionFirstMs)) {
+        sessionFirstMs = bucket.firstEventMs;
+      }
+      if (bucket.lastEventMs !== undefined && (sessionLastMs === undefined || bucket.lastEventMs > sessionLastMs)) {
+        sessionLastMs = bucket.lastEventMs;
+      }
       const target = daily[day] ?? (daily[day] = { ...emptyBase(), sessions: 0 });
       target.sessions += bucket.sessions;
       target.prompts += bucket.prompts;
@@ -1003,14 +1022,40 @@ export function aggregatePeriod(
     if (sessionActive) {
       rangeSessionIds.add(analytics.sessionId);
       if (analytics.imported) importedIds.add(analytics.sessionId);
+      if (sessionFirstMs !== undefined && sessionLastMs !== undefined) {
+        longestSessionMs = Math.max(longestSessionMs, Math.max(0, sessionLastMs - sessionFirstMs));
+      }
     }
   }
   totals.sessions = rangeSessionIds.size;
   const totalT = totalTokens(totals);
+
+  let longestStreakDays = 0;
+  let currentStreak = 0;
+  let peakDayTokens = 0;
+  let busiestDaySessions = 0;
+  for (const day of daysInRange(options.fromDay, options.toDay)) {
+    const dayStats = daily[day];
+    if (dayStats && dayStats.sessions > 0) {
+      currentStreak += 1;
+      longestStreakDays = Math.max(longestStreakDays, currentStreak);
+    } else {
+      currentStreak = 0;
+    }
+    if (dayStats) {
+      peakDayTokens = Math.max(peakDayTokens, totalTokens(dayStats));
+      busiestDaySessions = Math.max(busiestDaySessions, dayStats.sessions);
+    }
+  }
+
   return {
     fromDay: options.fromDay,
     toDay: options.toDay,
     totals,
+    longestStreakDays,
+    longestSessionMs,
+    peakDayTokens,
+    busiestDaySessions,
     daily,
     historical,
     historicalDaily,

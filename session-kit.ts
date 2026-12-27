@@ -2,7 +2,7 @@ import { DynamicBorder, type ExtensionAPI, type ExtensionCommandContext, type Ex
 import { Container, SelectList, Text, type SelectItem } from "@earendil-works/pi-tui";
 import { promises as fs } from "node:fs";
 import { aggregatePeriod, addDays, localDateKey, scanSessionStats, totalTokens } from "./session-analytics.ts";
-import { formatCompact, formatCost } from "./session-charts.ts";
+import { formatCompact } from "./session-charts.ts";
 import { createSessionStatsComponent } from "./session-stats-ui.ts";
 import {
   archiveOldSessions,
@@ -258,10 +258,8 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       `${formatCompact(totals.prompts)} prompts`,
       `${formatCompact(totalTokens(totals))} tokens`,
       `${formatCompact(totals.toolCalls)} tools`,
-      `est. cost ${formatCost(totals.cost, totals.costRecords, totals.usageRecords)}`,
     ];
     let message = `Session analytics (30d, all projects): ${parts.join(" · ")}`;
-    if (stats.importedSessions > 0) message += ` · ${stats.importedSessions} imported (usage unavailable)`;
     const historicalTokens = totalTokens(stats.historical);
     if (historicalTokens > 0 || stats.historical.prompts > 0) {
       message += ` · historical copies excluded: ${formatCompact(historicalTokens)} tokens`;
