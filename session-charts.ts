@@ -4,7 +4,6 @@ import {
   formatDayShort,
   parseDayKey,
   totalTokens,
-  type AggregateTotals,
   type DayMetrics,
   type HeatmapMetric,
   type PeriodStats,
@@ -240,24 +239,6 @@ export function heatmapGrid(today: string, width: number, rangeDays: HeatmapRang
   };
 }
 
-function fitParts(parts: DisplayPart[], maxWidth: number, separator = "  ·  "): string {
-  if (maxWidth <= 0) return "";
-  let plainLength = 0;
-  const chosen: DisplayPart[] = [];
-  for (const part of parts) {
-    if (!part.plain) continue;
-    const nextLength = plainLength + (chosen.length > 0 ? separator.length : 0) + part.plain.length;
-    if (nextLength > maxWidth) break;
-    chosen.push(part);
-    plainLength = nextLength;
-  }
-  if (chosen.length === 0 && parts.length > 0) {
-    const first = parts[0];
-    return truncatePlainStyled(first, maxWidth);
-  }
-  return chosen.map((part) => part.styled).join(separator);
-}
-
 const ANSI_PATTERN = /^(\x1b\[[0-9;?]*[ -/]*[@-~])/;
 
 function sliceVisible(text: string, maxChars: number): string {
@@ -360,47 +341,6 @@ function packNotes(notes: string[], width: number): string[] {
   return lines;
 }
 
-function packParts(parts: DisplayPart[], maxWidth: number, separator = "  ·  "): string[] {
-  const lines: string[] = [];
-  let current: DisplayPart[] = [];
-  let plainLength = 0;
-  const flush = (): void => {
-    if (current.length === 0) return;
-    lines.push(current.map((part) => part.styled).join(separator));
-    current = [];
-    plainLength = 0;
-  };
-  for (const part of parts) {
-    if (!part.plain) continue;
-    const addition = (current.length > 0 ? separator.length : 0) + part.plain.length;
-    if (current.length > 0 && plainLength + addition > maxWidth) flush();
-    current.push(part);
-    plainLength += (current.length > 1 ? separator.length : 0) + part.plain.length;
-  }
-  flush();
-  return lines.length > 0 ? lines : [""];
-}
-
-function summaryParts(totals: AggregateTotals, style: ChartStyle): DisplayPart[] {
-  const part = (label: string, value: string): DisplayPart => ({
-    plain: `${label} ${value}`,
-    styled: `${style.muted(label)} ${style.accent(value)}`,
-  });
-  return [
-    part("sessions", formatCount(totals.sessions)),
-    part("prompts", formatCount(totals.prompts)),
-    part("tools", formatCount(totals.toolCalls)),
-    part("tokens", formatCount(totalTokens(totals))),
-    part("in", formatCount(totals.inputTokens)),
-    part("out", formatCount(totals.outputTokens)),
-    part("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens)),
-  ];
-}
-
-function buildSummaryLines(totals: AggregateTotals, width: number, style: ChartStyle): string[] {
-  return packParts(summaryParts(totals, style), Math.max(1, width - 1));
-}
-
 function buildPeriodNotes(periodStats: PeriodStats, width: number, style: ChartStyle): string[] {
   const notes: string[] = [];
   const historicalTokens = totalTokens(periodStats.historical);
@@ -428,30 +368,34 @@ function centerRendered(line: string, width: number): string {
 
 function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: ChartStyle): string[] {
   const totals = periodStats.totals;
-  const row = (label: string, value: string): DisplayPart => ({
-    plain: `${label} ${value}`,
-    styled: `${style.muted(label)} ${style.accent(value)}`,
+  const row = (label: string, value: string, valueWidth: number): DisplayPart => ({
+    plain: `${label} ${value.padEnd(valueWidth, " ")}`,
+    styled: `${style.muted(label)} ${style.accent(value)}${" ".repeat(Math.max(0, valueWidth - value.length))}`,
   });
   const columns = [
     [
-      row("sessions", formatCount(totals.sessions)),
-      row("folders", formatCount(periodStats.projects.length)),
-      row("prompts", formatCount(totals.prompts)),
-      row("tools", formatCount(totals.toolCalls)),
+      row("sessions", formatCount(totals.sessions), 6),
+      row("folders", formatCount(periodStats.projects.length), 6),
+      row("prompts", formatCount(totals.prompts), 6),
+      row("tools", formatCount(totals.toolCalls), 6),
     ],
     [
-      row("tokens", formatCount(totalTokens(totals))),
-      row("in", formatCount(totals.inputTokens)),
-      row("out", formatCount(totals.outputTokens)),
-      row("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens)),
+      row("tokens", formatCount(totalTokens(totals)), 6),
+      row("in", formatCount(totals.inputTokens), 6),
+      row("out", formatCount(totals.outputTokens), 6),
+      row("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens), 6),
     ],
     [
-      row("max streak", `${formatCount(periodStats.longestStreakDays)}d`),
-      row("max session", formatDuration(periodStats.longestSessionMs)),
-      row("peak day", `${formatCount(periodStats.peakDayTokens)} tokens`),
-      row("most in a day", `${formatCount(periodStats.busiestDaySessions)} sessions`),
+      row("max streak", `${formatCount(periodStats.longestStreakDays)}d`, 13),
+      row("max session", formatDuration(periodStats.longestSessionMs), 13),
+      row("peak day", `${formatCount(periodStats.peakDayTokens)} tokens`, 13),
+      row("most in a day", `${formatCount(periodStats.busiestDaySessions)} sessions`, 13),
     ],
   ];
+  return renderCenteredColumns(columns, width);
+}
+
+function renderCenteredColumns(columns: DisplayPart[][], width: number): string[] {
   const widths = columns.map((column) => Math.max(...column.map((entry) => entry.plain.length)));
   let gap = 4;
   let totalWidth = widths.reduce((sum, value) => sum + value, 0) + gap * (columns.length - 1);
@@ -462,10 +406,12 @@ function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: Ch
   const lines: string[] = [];
   if (totalWidth <= width) {
     const leftPad = Math.floor((width - totalWidth) / 2);
-    for (let rowIndex = 0; rowIndex < 4; rowIndex++) {
+    const rowCount = Math.max(...columns.map((column) => column.length));
+    for (let rowIndex = 0; rowIndex < rowCount; rowIndex++) {
       let line = " ".repeat(leftPad);
       for (let colIndex = 0; colIndex < columns.length; colIndex++) {
         const entry = columns[colIndex][rowIndex];
+        if (!entry) continue;
         line += entry.styled;
         if (colIndex < columns.length - 1) {
           line += " ".repeat(widths[colIndex] - entry.plain.length + gap);
@@ -561,25 +507,8 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
 }
 
 export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle }): string[] {
-  const { activeTab, width, style } = options;
-  if (activeTab === "heatmap") {
-    return ["", style.rule("─".repeat(Math.max(1, width)))];
-  }
-  const pairs: Array<[string, string]> = [["←→", "bucket"]];
-  const formatPair = (key: string, label: string): string => `${style.bold(style.text(key))} ${style.muted(label)}`;
-  const chosen: Array<[string, string]> = [];
-  let plainLength = 1;
-  for (const pair of pairs) {
-    const plain = `${pair[0]} ${pair[1]}`;
-    const addition = (chosen.length ? 3 : 0) + plain.length;
-    if (plainLength + addition > width) continue;
-    chosen.push(pair);
-    plainLength += addition;
-  }
-  const styled = style.dim(" ") + chosen
-    .map(([key, label]) => formatPair(key, label))
-    .join(style.dim(" · "));
-  return ["", clampAnsi(styled, width), style.rule("─".repeat(Math.max(1, width)))];
+  const { width, style } = options;
+  return ["", style.rule("─".repeat(Math.max(1, width)))];
 }
 
 export type StatsClickTarget =
@@ -735,10 +664,6 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   lines.push(renderRangeLine(rangeText, width, style));
   lines.push("");
 
-  const totals = periodStats.totals;
-  lines.push(...buildSummaryLines(totals, width, style));
-  lines.push("");
-
   const clampIndex = Math.max(0, Math.min(buckets.length - 1, selectedIndex));
   const graphWidth = Math.max(10, width - 2);
   const cellWidth = buckets.length * 2 <= graphWidth ? 2 : 1;
@@ -769,6 +694,19 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   }
   lines.push(" ".repeat(chartPad) + style.rule("─".repeat(chartWidth)));
 
+  const selectedBucket = buckets[clampIndex];
+  const bucketLabel = formatDayRange(selectedBucket.fromDay, selectedBucket.toDay);
+  const caretCol = chartPad + selectedVisible * cellWidth;
+  const bucketHintPlain = "←→ bucket";
+  const bucketHintStyled = `${style.bold(style.text("←→"))} ${style.muted("bucket")}`;
+  const bucketHintStart = width - bucketHintPlain.length;
+  const selectedDateEnd = caretCol + 2 + bucketLabel.length;
+  let caretLine = `${" ".repeat(caretCol)}${style.bold(style.accent("^"))} ${style.bold(style.text(bucketLabel))}`;
+  if (selectedDateEnd <= bucketHintStart - 1) {
+    caretLine += `${" ".repeat(bucketHintStart - selectedDateEnd)}${bucketHintStyled}`;
+  }
+  lines.push(caretLine);
+
   // X-axis labels: start / middle / end of the visible window.
   const axis = new Array(Math.max(0, chartWidth)).fill(" ");
   const placeLabel = (text: string, startColumn: number): void => {
@@ -793,18 +731,27 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   }
   lines.push(" ".repeat(chartPad) + style.muted(trims(axis.join(""))));
 
-  const selectedBucket = buckets[clampIndex];
-  const bucketLabel = formatDayRange(selectedBucket.fromDay, selectedBucket.toDay);
   const st = selectedStats.totals;
-  const bucketTokens = totalTokens(st);
+  const statValueWidth = 6;
+  const statRow = (label: string, value: string): DisplayPart => ({
+    plain: `${label} ${value.padEnd(statValueWidth, " ")}`,
+    styled: `${style.muted(label)} ${style.accent(value)}${" ".repeat(Math.max(0, statValueWidth - value.length))}`,
+  });
   lines.push("");
-  lines.push(fitParts([
-    { plain: `▸ ${bucketLabel}`, styled: `${style.accent("▸ ")}${style.bold(style.text(bucketLabel))}` },
-    { plain: `${formatCount(st.sessions)} sessions`, styled: `${style.muted("sessions ")}${style.accent(formatCount(st.sessions))}` },
-    { plain: `${formatCount(st.prompts)} prompts`, styled: `${style.muted("prompts ")}${style.accent(formatCount(st.prompts))}` },
-    { plain: `${formatCount(st.toolCalls)} tools`, styled: `${style.muted("tools ")}${style.accent(formatCount(st.toolCalls))}` },
-    { plain: `${formatCount(bucketTokens)} tokens`, styled: `${style.muted("tokens ")}${style.accent(formatCount(bucketTokens))}` },
-  ], width - 1, "  ·  "));
+  lines.push(...renderCenteredColumns([
+    [
+      statRow("sessions", formatCount(st.sessions)),
+      statRow("folders", formatCount(selectedStats.projects.length)),
+      statRow("prompts", formatCount(st.prompts)),
+      statRow("tools", formatCount(st.toolCalls)),
+    ],
+    [
+      statRow("tokens", formatCount(totalTokens(st))),
+      statRow("in", formatCount(st.inputTokens)),
+      statRow("out", formatCount(st.outputTokens)),
+      statRow("cache", formatCount(st.cacheReadTokens + st.cacheWriteTokens)),
+    ],
+  ], width));
 
   const notes = buildPeriodNotes(periodStats, width, style);
   if (notes.length > 0) {

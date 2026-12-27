@@ -271,6 +271,40 @@ describe("session stats rendering", () => {
     assert.ok(text.includes("max session 3d 14h"));
     assert.ok(text.includes("peak day 123m tokens"));
     assert.ok(text.includes("most in a day 55 sessions"));
+    const expectedStatPad = Math.floor((80 - ((8 + 1 + 6) + 4 + (6 + 1 + 6) + 4 + (13 + 1 + 13))) / 2);
+    const heatStatLine = visible.find((line) => line.includes("sessions 4") && line.includes("tokens 165k"));
+    assert.ok(heatStatLine);
+    assert.equal(heatStatLine.indexOf("sessions 4"), expectedStatPad);
+    const altPeriod = periodStats(today, today, {
+      totals: totals({
+        sessions: 1234,
+        prompts: 9876,
+        toolCalls: 5432,
+        inputTokens: 1_000_000,
+        outputTokens: 2_000_000,
+        cacheReadTokens: 500_000,
+        usageRecords: 1234,
+      }),
+      projects: [row("/a", 1, 1), row("/b", 1, 1)],
+      longestStreakDays: 365,
+      longestSessionMs: (20 * 24) * 60 * 60 * 1000,
+      peakDayTokens: 999_900_000,
+      busiestDaySessions: 999,
+    });
+    const altHeat = renderHeatmapBody({
+      today,
+      rangeDays: 30,
+      days: {},
+      metric: "tokens",
+      periodStats: altPeriod,
+      width: 80,
+      style: plainStyle(),
+    });
+    assertFits(altHeat, 80);
+    const altStatLine = altHeat.map(stripAnsi).find((line) => line.includes("sessions 1.2k") && line.includes("tokens 3.5m"));
+    assert.ok(altStatLine);
+    assert.equal(altStatLine.indexOf("sessions 1.2k"), expectedStatPad);
+    assert.equal(altStatLine.indexOf("tokens"), heatStatLine.indexOf("tokens"));
     assert.ok(!text.includes("cost"));
     assert.ok(!text.includes("Less"));
     assert.ok(!text.includes("More"));
@@ -314,7 +348,7 @@ describe("session stats rendering", () => {
     // Stats columns are centered and appear after the heatmap.
     const statLine = visible.find((line) => line.includes("sessions 4") && line.includes("tokens 165k") && line.includes("max streak 14d"));
     assert.ok(statLine);
-    assert.ok(statLine.startsWith(" ".repeat(Math.floor((80 - (14 + 4 + 11 + 4 + 23)) / 2))));
+    assert.ok(statLine.startsWith(" ".repeat(expectedStatPad)));
     assert.ok(statLine.indexOf("sessions 4") < statLine.indexOf("tokens 165k"));
     assert.ok(statLine.indexOf("tokens 165k") < statLine.indexOf("max streak 14d"));
     const statLine2 = visible.find((line) => line.includes("folders 1") && line.includes("in 120k") && line.includes("max session 3d 14h"));
@@ -469,8 +503,8 @@ describe("session stats rendering", () => {
         assert.ok(text.includes("r range"));
       }
       assert.ok(!text.includes("Activity"));
-      assert.ok(text.includes("sessions 42"));
-      assert.ok(text.includes("prompts 318"));
+      assert.ok(!text.includes("sessions 42"));
+      assert.ok(!text.includes("prompts 318"));
       assert.ok(!text.includes("Models"));
       assert.ok(!text.includes("Providers"));
       assert.ok(!text.includes("Projects"));
@@ -479,9 +513,21 @@ describe("session stats rendering", () => {
       const baselineWidth = baseline.trim().length;
       assert.equal(baseline.length - baseline.trimStart().length, Math.floor((width - baselineWidth) / 2));
       if (width >= 80) {
-        assert.ok(text.includes("tools 962"));
-        assert.ok(text.includes("tokens 1.8m"));
         assert.ok(text.includes("historical copies excluded"));
+      }
+      const caretLine = visible.find((line) => line.includes("^"));
+      assert.ok(caretLine);
+      const clampIndex = Math.max(0, Math.min(buckets.length - 1, selectedIndex));
+      const graphWidth = Math.max(10, width - 2);
+      const cellWidth = buckets.length * 2 <= graphWidth ? 2 : 1;
+      const maxBars = Math.max(1, Math.floor(graphWidth / cellWidth));
+      const visibleCount = Math.min(buckets.length, maxBars);
+      const startIndex = Math.max(0, Math.min(selectedIndex - Math.floor(visibleCount / 2), buckets.length - visibleCount));
+      const chartWidth = Math.max(1, visibleCount * cellWidth - (cellWidth - 1));
+      const chartPad = Math.max(0, Math.floor((width - chartWidth) / 2));
+      assert.equal(caretLine.indexOf("^"), chartPad + (clampIndex - startIndex) * cellWidth);
+      if (width >= 60) {
+        assert.ok(caretLine.endsWith("←→ bucket"));
       }
     }
 
@@ -497,8 +543,52 @@ describe("session stats rendering", () => {
       style: plainStyle(),
     });
     const text = medium.join("\n");
-    assert.ok(text.includes("▸"));
-    assert.ok(text.includes(formatDayRange(buckets[selectedIndex].fromDay, buckets[selectedIndex].toDay)));
+    assert.ok(!text.includes("▸"));
+    const mediumCaret = medium.map(stripAnsi).find((line) => line.includes("^"));
+    assert.ok(mediumCaret);
+    assert.ok(mediumCaret!.includes(`^ ${formatDayRange(buckets[selectedIndex].fromDay, buckets[selectedIndex].toDay)}`));
+    assert.ok(text.includes("sessions 3"));
+    assert.ok(text.includes("folders 0"));
+    assert.ok(text.includes("prompts 5"));
+    assert.ok(text.includes("tools 11"));
+    assert.ok(text.includes("tokens 45k"));
+    assert.ok(text.includes("in 40k"));
+    assert.ok(text.includes("out 5k"));
+    assert.ok(text.includes("cache 0"));
+    const mediumColumns = medium.map(stripAnsi);
+    const statLine = mediumColumns.find((line) => line.includes("sessions 3") && line.includes("tokens 45k"));
+    assert.ok(statLine);
+    const fixedLeftWidth = Math.max("sessions".length, "folders".length, "prompts".length, "tools".length) + 1 + 6;
+    const fixedRightWidth = Math.max("tokens".length, "in".length, "out".length, "cache".length) + 1 + 6;
+    const expectedPad = Math.floor((100 - (fixedLeftWidth + 4 + fixedRightWidth)) / 2);
+    assert.equal(statLine.indexOf("sessions 3"), expectedPad);
+    const otherSelected = periodStats("2026-12-15", "2026-12-17", {
+      totals: totals({
+        sessions: 18,
+        prompts: 104,
+        toolCalls: 202,
+        inputTokens: 1_300_000,
+        outputTokens: 171_100,
+        cacheReadTokens: 41_000_000,
+        usageRecords: 18,
+        costRecords: 18,
+      }),
+    });
+    const other = renderTimelineBody({
+      today,
+      rangeDays: 30,
+      metric: "tokens",
+      buckets,
+      selectedIndex: 24,
+      periodStats: period,
+      selectedStats: otherSelected,
+      width: 100,
+      style: plainStyle(),
+    }).map(stripAnsi);
+    const otherLine = other.find((line) => line.includes("sessions 18") && line.includes(`tokens ${formatCompact(42_471_100)}`));
+    assert.ok(otherLine);
+    assert.equal(otherLine.indexOf("sessions 18"), expectedPad);
+    assert.equal(otherLine.indexOf("tokens"), statLine.indexOf("tokens"));
     assert.ok(text.includes("historical copies excluded: 3 prompts, 60k tokens, 2 tools"));
     assert.ok(!text.includes("imported"));
     assert.ok(text.includes("1 response without usage"));
@@ -643,8 +733,9 @@ describe("session stats rendering", () => {
       assert.ok(!heatmapFooter.join(" ").includes("esc"));
       const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle() });
       assertFits(timelineFooter, width);
-      assert.ok(timelineFooter.join(" ").includes("bucket"));
-      assert.ok(!timelineFooter.join(" ").includes("metric"));
+      assert.equal(timelineFooter.length, 2);
+      assert.equal(timelineFooter[0], "");
+      assert.ok(!timelineFooter.join(" ").includes("bucket"));
       assert.ok(!timelineFooter.join(" ").includes("esc"));
       const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
       assertFits(loading, width);
