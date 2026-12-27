@@ -90,8 +90,8 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let tab: StatsTab = "heatmap";
   let focusRow: "main" | "sub" = "main";
   let focusedMainTab: StatsTab = "heatmap";
-  let focusedMetric: HeatmapMetric = "sessions";
-  let heatmapMetric: HeatmapMetric = "sessions";
+  let focusedMetric: HeatmapMetric = "tokens";
+  let heatmapMetric: HeatmapMetric = "tokens";
   let heatmapRange: HeatmapRange = 365;
   let timelineMetric: TimelineMetric = "sessions";
   let timelineRange: 7 | 30 | 90 = 30;
@@ -292,7 +292,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         tui.requestRender();
         return;
       }
-      if (data === "p" && tab === "heatmap") {
+      if (data === "r" && tab === "heatmap") {
         heatmapRange = nextHeatmapRange(heatmapRange);
         tui.requestRender();
         return;

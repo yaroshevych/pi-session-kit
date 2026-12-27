@@ -285,7 +285,9 @@ describe("session stats rendering", () => {
     const rangeText = "1y · Dec 27, 2025 – Dec 26, 2026";
     const rangeIndex = visible.findIndex((line) => line.includes(rangeText));
     assert.ok(rangeIndex >= 0);
-    assert.equal(visible[rangeIndex], " ".repeat(Math.floor((80 - rangeText.length) / 2)) + rangeText);
+    const expectedPad = " ".repeat(Math.floor((80 - rangeText.length) / 2));
+    assert.ok(visible[rangeIndex].startsWith(expectedPad + rangeText));
+    assert.ok(visible[rangeIndex].endsWith("r range"));
     assert.equal(visible[rangeIndex - 1], "");
     assert.equal(visible[rangeIndex - 2], "");
     assert.equal(visible[rangeIndex + 1], "");
@@ -545,27 +547,31 @@ describe("session stats rendering", () => {
       assert.ok(stripAnsi(chrome.join(" ")).includes("1 Heatmap"));
       assert.ok(!stripAnsi(chrome.join(" ")).includes("All projects"));
       assert.ok(stripAnsi(chrome[0]).startsWith("───"));
-      assert.equal(stripAnsi(chrome[1]), "Session-kit stats");
+      assert.ok(stripAnsi(chrome[1]).startsWith("Session-kit stats"));
+      assert.ok(stripAnsi(chrome[1]).endsWith("esc close"));
       assert.equal(stripAnsi(chrome[2]), "─".repeat(width));
-      assert.ok(stripAnsi(chrome[3]).includes("1 Heatmap"));
+      assert.ok(stripAnsi(chrome[3]).startsWith(" 1 Heatmap"));
+      assert.ok(stripAnsi(chrome[3]).endsWith("tab switch"));
       assert.equal(chrome.length, 4);
       const mainFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "main" });
       assertFits(mainFooter, width);
+      assert.equal(mainFooter.length, 2);
       assert.equal(mainFooter[0], "");
-      assert.ok(mainFooter.join(" ").includes("tabs"));
-      assert.ok(mainFooter.join(" ").includes("enter"));
-      assert.ok(mainFooter.join(" ").includes("esc"));
+      assert.ok(!mainFooter.join(" ").includes("tabs"));
+      assert.ok(!mainFooter.join(" ").includes("enter"));
       assert.ok(mainFooter[mainFooter.length - 1].startsWith("───"));
       const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "sub" });
       assertFits(heatmapFooter, width);
-      if (width >= 80) assert.ok(heatmapFooter.join(" ").includes("range"));
-      assert.ok(heatmapFooter.join(" ").includes("metric"));
-      assert.ok(heatmapFooter.join(" ").includes("esc"));
+      assert.equal(heatmapFooter.length, 2);
+      assert.equal(heatmapFooter[0], "");
+      assert.ok(heatmapFooter[1].startsWith("───"));
+      assert.ok(!heatmapFooter.join(" ").includes("metric"));
+      assert.ok(!heatmapFooter.join(" ").includes("esc"));
       const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle(), focusRow: "sub" });
       assertFits(timelineFooter, width);
       assert.ok(timelineFooter.join(" ").includes("bucket"));
       if (width >= 80) assert.ok(timelineFooter.join(" ").includes("range"));
-      assert.ok(timelineFooter.join(" ").includes("esc"));
+      assert.ok(!timelineFooter.join(" ").includes("esc"));
       const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
       assertFits(loading, width);
       assert.ok(stripAnsi(loading.join("\n")).includes("3/10"));
@@ -585,7 +591,8 @@ describe("session stats rendering", () => {
     assert.equal(formatPercent(0.655), "66%");
     assert.equal(formatPercent(0.001), "<1%");
     assert.equal(nextHeatmapMetric("sessions"), "prompts");
-    assert.equal(previousHeatmapMetric("sessions"), "toolCalls");
+    assert.equal(previousHeatmapMetric("sessions"), "tokens");
+    assert.equal(nextHeatmapMetric("tokens"), "sessions");
     assert.equal(nextHeatmapRange(30), 90);
     assert.equal(nextHeatmapRange(90), 365);
     assert.equal(nextHeatmapRange(365), 30);
@@ -648,8 +655,8 @@ describe("session stats rendering", () => {
       width: 100,
       style: mockStyle("dark", metricCalls),
     });
-    assert.deepEqual(metricCalls.tabs.slice(0, 4), [true, false, false, false]);
-    assert.deepEqual(metricCalls.tabFocus.slice(0, 4), [false, true, false, false]);
+    assert.deepEqual(metricCalls.tabs.slice(0, 4), [false, true, false, false]);
+    assert.deepEqual(metricCalls.tabFocus.slice(0, 4), [false, false, true, false]);
     const plainBody = renderHeatmapBody({
       today,
       rangeDays: 30,

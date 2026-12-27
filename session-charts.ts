@@ -75,7 +75,7 @@ export type TimelineBodyOptions = {
 
 type DisplayPart = { plain: string; styled: string };
 
-const HEATMAP_METRICS: HeatmapMetric[] = ["sessions", "prompts", "tokens", "toolCalls"];
+const HEATMAP_METRICS: HeatmapMetric[] = ["tokens", "sessions", "prompts", "toolCalls"];
 const TIMELINE_METRICS: TimelineMetric[] = ["tokens", "sessions", "prompts", "inputTokens", "outputTokens", "cacheTokens", "toolCalls"];
 const HEATMAP_LABELS: Record<HeatmapMetric, string> = {
   sessions: "Sessions",
@@ -467,37 +467,50 @@ function tabPart(active: boolean, focused: boolean, label: string, style: ChartS
 export function renderStatsChrome(options: StatsChromeOptions): string[] {
   const { activeTab, width, style } = options;
   const focusedTab = options.focusedTab ?? null;
-  const title = clampAnsi(style.bold(style.accent("Session-kit stats")), width);
+  const title: DisplayPart = {
+    plain: "Session-kit stats",
+    styled: style.bold(style.accent("Session-kit stats")),
+  };
+  const closeHint: DisplayPart = {
+    plain: "esc close",
+    styled: `${style.bold(style.text("esc"))} ${style.muted("close")}`,
+  };
+  const titleLine = clampAnsi(joinLeftRight(title, closeHint, width, style), width);
+
   const heatmapTab = tabPart(activeTab === "heatmap", focusedTab === "heatmap", "1 Heatmap", style);
   const timelineTab = tabPart(activeTab === "timeline", focusedTab === "timeline", "2 Timeline", style);
   const tabsPlain = `${heatmapTab.plain}${timelineTab.plain}`;
   const tabs = `${heatmapTab.styled}${timelineTab.styled}`;
-  const tabsLine = tabsPlain.length > width ? truncatePlainStyled({ plain: tabsPlain, styled: tabs }, width) : tabs;
+  const switchHint: DisplayPart = {
+    plain: "tab switch",
+    styled: `${style.bold(style.text("tab"))} ${style.muted("switch")}`,
+  };
+  const tabsLine = clampAnsi(joinLeftRight({ plain: tabsPlain, styled: tabs }, switchHint, width, style), width);
   const rule = style.rule("─".repeat(Math.max(1, width)));
-  return [rule, title, rule, tabsLine];
+  return [rule, titleLine, rule, tabsLine];
 }
 
 export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle; focusRow?: "main" | "sub" }): string[] {
   const { activeTab, width, style } = options;
   const focusRow = options.focusRow ?? "main";
+  if (activeTab === "heatmap") {
+    return ["", style.rule("─".repeat(Math.max(1, width)))];
+  }
   const pairs: Array<[string, string]> = focusRow === "main"
-    ? [["←→", "tabs"], ["enter", "open"], ["↓", "content"], ["tab", "switch"]]
+    ? [["←→", "tabs"], ["enter", "open"], ["↓", "content"]]
     : activeTab === "heatmap"
-      ? [["←→", "metric"], ["enter", "select"], ["↑", "tabs"], ["p", "range"], ["m", "metric"], ["tab", "timeline"]]
-      : [["←→", "bucket"], ["↑", "tabs"], ["r", "range"], ["m", "metric"], ["tab", "heatmap"]];
-  const escPair: [string, string] = ["esc", "close"];
+      ? [["←→", "metric"], ["enter", "select"], ["↑", "tabs"]]
+      : [["←→", "bucket"], ["↑", "tabs"], ["r", "range"], ["m", "metric"]];
   const formatPair = (key: string, label: string): string => `${style.bold(style.text(key))} ${style.muted(label)}`;
   const chosen: Array<[string, string]> = [];
   let plainLength = 1;
   for (const pair of pairs) {
     const plain = `${pair[0]} ${pair[1]}`;
     const addition = (chosen.length ? 3 : 0) + plain.length;
-    const reserved = 3 + escPair[0].length + 1 + escPair[1].length;
-    if (plainLength + addition + reserved > width) continue;
+    if (plainLength + addition > width) continue;
     chosen.push(pair);
     plainLength += addition;
   }
-  chosen.push(escPair);
   const styled = style.dim(" ") + chosen
     .map(([key, label]) => formatPair(key, label))
     .join(style.dim(" · "));
@@ -546,7 +559,18 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   const rangeLabel = rangeDays === 365 ? "1y" : `${rangeDays}d`;
   const groupNote = grid.groupWeeks > 1 ? ` · ${grid.groupWeeks}w/col` : "";
   const rangeText = `${rangeLabel} · ${formatDayRange(grid.rangeStartDay, grid.rangeEndDay)}${groupNote}`;
-  lines.push(centerStyled(rangeText, style.dim(rangeText), width));
+  const rangeHintPlain = "r range";
+  const rangeHintStyled = `${style.bold(style.text("r"))} ${style.muted("range")}`;
+  const rangePad = Math.max(0, Math.floor((width - rangeText.length) / 2));
+  const hintStart = width - rangeHintPlain.length;
+  if (rangePad + rangeText.length + 1 <= hintStart) {
+    lines.push(clampAnsi(
+      `${" ".repeat(rangePad)}${style.dim(rangeText)}${" ".repeat(hintStart - (rangePad + rangeText.length))}${rangeHintStyled}`,
+      width,
+    ));
+  } else {
+    lines.push(centerStyled(rangeText, style.dim(rangeText), width));
+  }
 
   lines.push("");
 
