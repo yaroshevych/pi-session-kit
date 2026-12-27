@@ -54,7 +54,6 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
     assert.deepEqual(menu.options, [
       "Settings...",
       "Session stats...",
-      "Session stats demo...",
       "Import sessions...",
       "Restore sessions (0)",
       "Archive old sessions (1)",

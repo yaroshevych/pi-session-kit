@@ -283,7 +283,6 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       const choice = await selectMenu(ctx, "Session kit", [
         { value: "settings", label: "Settings..." },
         { value: "stats", label: "Session stats...", description: "Activity heatmap and session timeline" },
-        { value: "stats-demo", label: "Session stats demo...", description: "Screenshot mode with generated sample data" },
         { value: "import", label: "Import sessions..." },
         { value: "unzip", label: `Restore sessions (${archiveCount})`, description: "Make archived sessions available for /resume in the current project" },
         { value: "zip", label: `Archive old sessions (${oldSessionCount})`, description: "Compress old Pi sessions" },
@@ -298,8 +297,6 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         }
       } else if (choice === "stats") {
         await showStats(ctx);
-      } else if (choice === "stats-demo") {
-        await showStats(ctx, true);
       } else if (choice === "import") {
         const imported = await showImportMenu(ctx);
         if (imported > 0) {
