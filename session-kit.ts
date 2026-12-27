@@ -233,7 +233,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
     return entries.filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl.zip")).length;
   }
 
-  async function showStats(ctx: ExtensionCommandContext): Promise<void> {
+  async function showStats(ctx: ExtensionCommandContext, demo = false): Promise<void> {
     const paths = pathsFor(ctx);
     if (ctx.mode === "tui") {
       await ctx.ui.custom<void>((tui, theme, keybindings, done) => createSessionStatsComponent({
@@ -242,7 +242,12 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         keybindings,
         done,
         paths,
+        demo,
       }));
+      return;
+    }
+    if (demo) {
+      ctx.ui.notify("Session stats demo requires interactive UI.", "warning");
       return;
     }
 
@@ -278,6 +283,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       const choice = await selectMenu(ctx, "Session kit", [
         { value: "settings", label: "Settings..." },
         { value: "stats", label: "Session stats...", description: "Activity heatmap and session timeline" },
+        { value: "stats-demo", label: "Session stats demo...", description: "Screenshot mode with generated sample data" },
         { value: "import", label: "Import sessions..." },
         { value: "unzip", label: `Restore sessions (${archiveCount})`, description: "Make archived sessions available for /resume in the current project" },
         { value: "zip", label: `Archive old sessions (${oldSessionCount})`, description: "Compress old Pi sessions" },
@@ -292,6 +298,8 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
         }
       } else if (choice === "stats") {
         await showStats(ctx);
+      } else if (choice === "stats-demo") {
+        await showStats(ctx, true);
       } else if (choice === "import") {
         const imported = await showImportMenu(ctx);
         if (imported > 0) {
@@ -347,9 +355,10 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("session-stats", {
-    description: "View session activity analytics",
-    handler: async (_args, ctx: ExtensionCommandContext) => {
-      await showStats(ctx);
+    description: "View session activity analytics (use 'demo' for generated screenshot data)",
+    handler: async (args, ctx: ExtensionCommandContext) => {
+      const value = args.trim().toLowerCase();
+      await showStats(ctx, value === "demo" || value === "--demo" || value === "-d");
     },
   });
 }

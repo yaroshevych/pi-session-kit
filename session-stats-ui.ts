@@ -15,6 +15,7 @@ import {
   aggregatePeriod,
   bucketDaysForRange,
   buildTimelineBuckets,
+  createDemoStatsScan,
   localDateKey,
   scanSessionStats,
   type HeatmapMetric,
@@ -49,6 +50,7 @@ export type SessionStatsComponentOptions = {
   keybindings: KeybindingsManager;
   done: () => void;
   paths: SessionKitPaths;
+  demo?: boolean;
 };
 
 function styleForTheme(theme: Theme): ChartStyle {
@@ -97,7 +99,7 @@ function styleForTheme(theme: Theme): ChartStyle {
 }
 
 export function createSessionStatsComponent(options: SessionStatsComponentOptions): Component {
-  const { tui, theme, done, paths } = options;
+  const { tui, theme, done, paths, demo = false } = options;
   const today = localDateKey(Date.now());
 
   let disposed = false;
@@ -166,6 +168,18 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
 
   async function runScan(): Promise<void> {
     try {
+      if (demo) {
+        const result = createDemoStatsScan(today);
+        scan = result;
+        phase = "ready";
+        completed = result.totalFiles;
+        total = result.totalFiles;
+        clearCaches();
+        const buckets = getBuckets();
+        timelineSelectedIndex = Math.max(0, buckets.length - 1);
+        tui.requestRender();
+        return;
+      }
       const result = await scanSessionStats({
         paths,
         onProgress: (doneCount, totalCount) => {

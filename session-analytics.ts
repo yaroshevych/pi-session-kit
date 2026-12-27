@@ -1072,6 +1072,135 @@ export function aggregatePeriod(
   };
 }
 
+export function createDemoStatsScan(today: string = localDateKey(Date.now())): ScanStatsResult {
+  let state = 0x5eed1234;
+  for (let index = 0; index < today.length; index++) {
+    state = (Math.imul(state, 31) + today.charCodeAt(index)) >>> 0;
+  }
+  const random = (): number => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const projects = [
+    "pi-session-manager",
+    "api-gateway",
+    "dashboard",
+    "billing-service",
+    "mobile-app",
+    "design-system",
+    "data-pipeline",
+    "docs-site",
+    "auth-service",
+  ];
+  const models: Array<{ model: string; provider: string }> = [
+    { model: "claude-sonnet-4.5", provider: "anthropic" },
+    { model: "gpt-5-codex", provider: "openai-codex" },
+    { model: "deepseek-v4.1-flash", provider: "opencode-go" },
+    { model: "gemini-2.5-pro", provider: "google" },
+  ];
+  const sessions: ScannedSession[] = [];
+  let sessionIndex = 0;
+  const dayCount = 365;
+  const vacationWindows = [
+    { start: 85, end: 98 },
+    { start: 230, end: 243 },
+  ];
+  const isVacation = (offset: number): boolean =>
+    vacationWindows.some((window) => offset >= window.start && offset <= window.end);
+  for (let offset = dayCount - 1; offset >= 0; offset--) {
+    if (isVacation(offset)) continue;
+    const day = addDays(today, -offset);
+    const date = parseDayKey(day);
+    const weekday = date.getDay();
+    const recent = offset < 12;
+    const weekend = weekday === 0 || weekday === 6;
+    const active = recent || random() < (weekend ? 0.18 : 0.86);
+    if (!active) continue;
+    const sessionCount = weekend
+      ? 1
+      : recent
+        ? 2 + Math.floor(random() * 3)
+        : 1 + Math.floor(random() * 3) + (random() < 0.18 ? 1 : 0);
+    const dayStartMs = date.getTime();
+    for (let session = 0; session < sessionCount; session++) {
+      const project = projects[Math.floor(random() * projects.length)];
+      const selectedModel = models[Math.floor(random() * models.length)];
+      const magnitude = weekend
+        ? 0.04 + Math.pow(random(), 2) * 0.36
+        : 0.12 + Math.pow(random(), 2.1) * 2.4;
+      const inputTokens = Math.round(120_000 * magnitude * (0.75 + random() * 0.7));
+      const cacheReadTokens = Math.round(inputTokens * (0.55 + random() * 0.3));
+      const outputTokens = Math.round(inputTokens * (0.08 + random() * 0.08));
+      const cacheWriteTokens = Math.round(inputTokens * (0.015 + random() * 0.03));
+      const prompts = weekend
+        ? Math.max(1, Math.round(1 + random() * 2))
+        : Math.max(1, Math.round(1 + random() * 4 + magnitude * 2));
+      const toolCalls = Math.floor(prompts * (0.7 + random() * 2.2));
+      const startMinute = 8 * 60 + Math.floor(random() * 11 * 60);
+      const durationMinutes = 12 + Math.floor(random() * 230);
+      const firstEventMs = dayStartMs + startMinute * 60_000;
+      const lastEventMs = firstEventMs + durationMinutes * 60_000;
+      const cell: BucketCell = {
+        prompts,
+        toolCalls,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        cost: 0,
+      };
+      const bucket: DayBucket = {
+        sessions: 1,
+        prompts,
+        toolCalls,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        cost: 0,
+        usageRecords: 1,
+        costRecords: 0,
+        missingUsage: 0,
+        models: { [selectedModel.model]: cell },
+        providers: { [selectedModel.provider]: cell },
+        firstEventMs,
+        lastEventMs,
+      };
+      const sessionId = `demo-session-${sessionIndex}`;
+      const analytics: SessionAnalytics = {
+        statsVersion: STATS_VERSION,
+        sessionId,
+        headerTimestamp: new Date(firstEventMs).toISOString(),
+        headerTimestampMs: firstEventMs,
+        cwd: `/Users/demo/Projects/${project}`,
+        imported: false,
+        sessionVersion: 3,
+        days: { [day]: bucket },
+        historicalDays: {},
+        malformedLines: 0,
+        undatedEvents: 0,
+      };
+      sessions.push({
+        analytics,
+        path: `demo://${sessionId}`,
+        kind: "jsonl",
+        mtimeMs: lastEventMs,
+        size: 4_096 + Math.floor(random() * 20_000),
+      });
+      sessionIndex++;
+    }
+  }
+  return {
+    sessions,
+    cancelled: false,
+    skippedFiles: 0,
+    warnings: [],
+    totalFiles: sessions.length,
+    cacheHits: 0,
+    backfilledArchives: 0,
+  };
+}
+
 export function bucketDaysForRange(rangeDays: 30 | 90 | 365): number {
   return rangeDays === 365 ? 7 : rangeDays === 90 ? 3 : 1;
 }

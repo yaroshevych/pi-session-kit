@@ -8,9 +8,11 @@ import {
   archiveMetadataPath,
   bucketDaysForRange,
   buildTimelineBuckets,
+  createDemoStatsScan,
   daysInRange,
   extractSessionAnalyticsFile,
   localDateKey,
+  parseDayKey,
   scanSessionStats,
   statsCachePath,
   totalTokens,
@@ -439,6 +441,55 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(forkOnly.totals.prompts, 1);
     assert.equal(forkOnly.totals.inputTokens, 50);
     assert.equal(forkOnly.historical.inputTokens, 100);
+  });
+
+  it("generates deterministic demo stats data without reading files", () => {
+    const today = "2026-12-27";
+    const first = createDemoStatsScan(today);
+    const second = createDemoStatsScan(today);
+    assert.deepEqual(first, second);
+    assert.ok(first.sessions.length > 500);
+    assert.ok(first.sessions.every((session) => session.path.startsWith("demo://")));
+    assert.equal(first.skippedFiles, 0);
+    const start = addDays(today, -364);
+    const stats = aggregatePeriod(first.sessions, { fromDay: start, toDay: today });
+    assert.ok(stats.totals.sessions > 350);
+    assert.ok(stats.totals.prompts > 1000);
+    assert.ok(stats.totals.toolCalls > 1500);
+    assert.ok(totalTokens(stats.totals) > 50_000_000);
+    assert.ok(stats.projects.length >= 5);
+    assert.ok(stats.longestStreakDays > 0);
+    assert.ok(stats.longestSessionMs > 0);
+    assert.ok(stats.peakDayTokens > 0);
+    assert.ok(stats.busiestDaySessions >= 4);
+    assert.equal(stats.totals.missingUsage, 0);
+    assert.equal(totalTokens(stats.historical), 0);
+    assert.ok(stats.totals.usageRecords > 0);
+    for (const window of [{ start: 85, end: 98 }, { start: 230, end: 243 }]) {
+      for (let offset = window.start; offset <= window.end; offset++) {
+        assert.equal(stats.daily[addDays(today, -offset)], undefined);
+      }
+    }
+    let weekdayTokens = 0;
+    let weekendTokens = 0;
+    let weekdayCount = 0;
+    let weekendCount = 0;
+    for (let offset = 0; offset < 365; offset++) {
+      const day = addDays(today, -offset);
+      const weekday = parseDayKey(day).getDay();
+      const tokens = stats.daily[day]
+        ? totalTokens(stats.daily[day])
+        : 0;
+      if (weekday === 0 || weekday === 6) {
+        weekendTokens += tokens;
+        weekendCount += 1;
+      } else {
+        weekdayTokens += tokens;
+        weekdayCount += 1;
+      }
+    }
+    assert.ok(weekendTokens / weekendCount < (weekdayTokens / weekdayCount) * 0.25);
+    assert.notDeepEqual(createDemoStatsScan("2026-01-15").sessions, first.sessions);
   });
 
   it("builds timeline buckets and session metrics across days", async () => {
