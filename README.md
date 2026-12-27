@@ -43,7 +43,7 @@ The extension uses Pi's configured agent and session directories, including `--a
 Open the analytics screen with `/session-stats` or choose **Session stats...** from `/session-kit`. It always shows all projects.
 
 - **Heatmap**: a 1 year activity grid by default, with 30 day, 90 day, and 1 year ranges and second-level metric tabs for tokens, sessions, prompts, and tool calls. Under the grid, three centered columns show sessions, folders, prompts, tools, tokens, input, output, cache, max streak, max session, peak day, and most in a day for the displayed range. Use `r` to change range, `m` to change metric, and `Tab` (or `1`/`2`) to switch tabs.
-- **Timeline**: 7, 30, 90 day, or 1 year activity bars with the same metric tabs as the heatmap, a centered date line, and a centered chart with the selected date inline on the bucket caret and two centered selected-bucket stat columns. Use `r` to change range and `m` to change metric.
+- **Timeline**: 30 day, 90 day, or 1 year activity bars with the same ranges and metric tabs as the heatmap, a centered date line, and a centered chart with the selected date inline on the bucket caret and two centered selected-bucket stat columns. Use `r` to change the shared range and `m` to change metric.
 
 Keyboard shortcuts: `Tab` switches between heatmap and timeline, `1` and `2` jump to a tab, `m` changes the metric, `r` changes the range, and on the timeline `←→` inspects buckets. `Esc` closes. In fullscreen mode, click a main tab or metric tab to select it.
 

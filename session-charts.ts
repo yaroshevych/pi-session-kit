@@ -61,7 +61,7 @@ export type HeatmapBodyOptions = {
 
 export type TimelineBodyOptions = {
   today: string;
-  rangeDays: 7 | 30 | 90 | 365;
+  rangeDays: HeatmapRange;
   metric: TimelineMetric;
   buckets: TimelineBucket[];
   selectedIndex: number;
@@ -82,7 +82,7 @@ const HEATMAP_LABELS: Record<HeatmapMetric, string> = {
   toolCalls: "Tool calls",
 };
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const GRAPH_ROWS = 4;
+const GRAPH_ROWS = 6;
 
 export function nextHeatmapMetric(metric: HeatmapMetric): HeatmapMetric {
   return HEATMAP_METRICS[(HEATMAP_METRICS.indexOf(metric) + 1) % HEATMAP_METRICS.length];
@@ -96,8 +96,8 @@ export function nextTimelineMetric(metric: TimelineMetric): TimelineMetric {
   return TIMELINE_METRICS[(TIMELINE_METRICS.indexOf(metric) + 1) % TIMELINE_METRICS.length];
 }
 
-export function nextTimelineRange(range: 7 | 30 | 90 | 365): 7 | 30 | 90 | 365 {
-  return range === 7 ? 30 : range === 30 ? 90 : range === 90 ? 365 : 7;
+export function nextTimelineRange(range: HeatmapRange): HeatmapRange {
+  return range === 30 ? 90 : range === 90 ? 365 : 30;
 }
 
 export function nextHeatmapRange(range: HeatmapRange): HeatmapRange {
@@ -509,6 +509,16 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
 export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle }): string[] {
   const { width, style } = options;
   return ["", style.rule("─".repeat(Math.max(1, width)))];
+}
+
+export function alignBodyHeights(
+  heatmapBody: string[],
+  timelineBody: string[],
+): { heatmap: string[]; timeline: string[] } {
+  const height = Math.max(heatmapBody.length, timelineBody.length);
+  const pad = (lines: string[]): string[] =>
+    lines.length >= height ? lines : [...lines, ...new Array(height - lines.length).fill("")];
+  return { heatmap: pad(heatmapBody), timeline: pad(timelineBody) };
 }
 
 export type StatsClickTarget =

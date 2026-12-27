@@ -8,6 +8,7 @@ import {
   parseDayKey,
 } from "../session-analytics.ts";
 import {
+  alignBodyHeights,
   formatCompact,
   formatCost,
   formatDayRange,
@@ -171,7 +172,7 @@ function periodStats(fromDay: string, toDay: string, overrides: Partial<PeriodSt
   };
 }
 
-function makeBuckets(today: string, range: 7 | 30 | 90 | 365, values: number[]): TimelineBucket[] {
+function makeBuckets(today: string, range: 30 | 90 | 365, values: number[]): TimelineBucket[] {
   const bucketDays = bucketDaysForRange(range);
   const start = addDays(today, -(range - 1));
   const buckets: TimelineBucket[] = [];
@@ -598,23 +599,7 @@ describe("session stats rendering", () => {
     assert.ok(!text.includes("Projects"));
     assert.ok(!text.includes("claude-sonnet"));
 
-    // 7-day, 90-day, and 1-year buckets render with their labels.
-    const weekBuckets = makeBuckets(today, 7, [1, 2, 3, 4, 5, 6, 7]);
-    const week = renderTimelineBody({
-      today,
-      rangeDays: 7,
-      metric: "sessions",
-      buckets: weekBuckets,
-      selectedIndex: 6,
-      periodStats: periodStats(addDays(today, -6), today, { totals: totalsFixture }),
-      selectedStats: periodStats(today, today, { totals: selectedTotals }),
-      width: 80,
-      style: plainStyle(),
-    });
-    assertFits(week, 80);
-    assert.ok(week.join("\n").includes(`7d · ${formatDayRange(addDays(today, -6), today)}`));
-    assert.ok(week.join("\n").includes("Tokens  Sessions  Prompts  Tool calls"));
-
+    // 90-day and 1-year buckets render with their labels.
     const quarterBuckets = makeBuckets(today, 90, [1, 0, 3, 5, 2, 4, 1, 0]);
     assert.equal(quarterBuckets.length, 30);
     const quarter = renderTimelineBody({
@@ -655,13 +640,13 @@ describe("session stats rendering", () => {
       totals: totals({ sessions: 2, prompts: 3, usageRecords: 2, costRecords: 0 }),
       importedSessions: 1,
     });
-    const buckets = makeBuckets(today, 7, [0, 0, 0, 0, 0, 0, 0]).map((bucket) => ({ ...bucket, value: 0 }));
+    const buckets = makeBuckets(today, 30, [0]).map((bucket) => ({ ...bucket, value: 0 }));
     const lines = renderTimelineBody({
       today,
-      rangeDays: 7,
+      rangeDays: 30,
       metric: "tokens",
       buckets,
-      selectedIndex: 6,
+      selectedIndex: 29,
       periodStats: deterministic,
       selectedStats: periodStats(today, today, { totals: totals({ sessions: 1, usageRecords: 1, costRecords: 0 }) }),
       width: 100,
@@ -676,11 +661,11 @@ describe("session stats rendering", () => {
 
     const empty = renderTimelineBody({
       today,
-      rangeDays: 7,
+      rangeDays: 30,
       metric: "tokens",
       buckets,
-      selectedIndex: 6,
-      periodStats: periodStats(addDays(today, -6), today, { totals: totals({ sessions: 1 }) }),
+      selectedIndex: 29,
+      periodStats: periodStats(addDays(today, -29), today, { totals: totals({ sessions: 1 }) }),
       selectedStats: periodStats(today, today, { totals: totals({ sessions: 1 }) }),
       width: 80,
       style: plainStyle(),
@@ -762,8 +747,9 @@ describe("session stats rendering", () => {
     assert.equal(nextHeatmapRange(90), 365);
     assert.equal(nextHeatmapRange(365), 30);
     assert.equal(nextTimelineMetric("cost"), "tokens");
+    assert.equal(nextTimelineRange(30), 90);
     assert.equal(nextTimelineRange(90), 365);
-    assert.equal(nextTimelineRange(365), 7);
+    assert.equal(nextTimelineRange(365), 30);
     assert.equal(timelineMetricValue(dayMetrics({ cacheReadTokens: 5, cacheWriteTokens: 2 }), "cacheTokens"), 7);
   });
 
@@ -830,16 +816,16 @@ describe("session stats rendering", () => {
       assert.equal(stripAnsi(heatLines[target.y]).slice(target.x1, target.x2), ` ${label} `);
     }
 
-    const buckets = makeBuckets(today, 7, [1, 2, 3, 4, 5, 6, 7]);
+    const buckets = makeBuckets(today, 30, [1, 2, 3, 4, 5, 6, 7]);
     const timelineLines = [
       ...renderStatsChrome({ activeTab: "timeline", width: 80, style: plainStyle() }),
       ...renderTimelineBody({
         today,
-        rangeDays: 7,
+        rangeDays: 30,
         metric: "sessions",
         buckets,
-        selectedIndex: 6,
-        periodStats: periodStats(addDays(today, -6), today, { totals: totals({ sessions: 7 }) }),
+        selectedIndex: 29,
+        periodStats: periodStats(addDays(today, -29), today, { totals: totals({ sessions: 7 }) }),
         selectedStats: periodStats(today, today, { totals: totals({ sessions: 1 }) }),
         width: 80,
         style: plainStyle(),
@@ -847,6 +833,38 @@ describe("session stats rendering", () => {
     ];
     const timelineTargets = statsClickTargets(timelineLines);
     assert.deepEqual(timelineTargets.filter((target) => target.kind === "metric").map((target) => target.metric), ["tokens", "sessions", "prompts", "toolCalls"]);
+  });
+
+  it("pads heatmap and timeline bodies to the same height", () => {
+    const plain = plainStyle();
+    const period = periodStats(today, today, { totals: totals({ sessions: 1, usageRecords: 1 }) });
+    const heatmapBody = renderHeatmapBody({
+      today,
+      rangeDays: 30,
+      days: {},
+      metric: "tokens",
+      periodStats: period,
+      width: 80,
+      style: plain,
+    });
+    const timelineBody = renderTimelineBody({
+      today,
+      rangeDays: 30,
+      metric: "tokens",
+      buckets: makeBuckets(today, 30, [1, 2, 3]),
+      selectedIndex: 29,
+      periodStats: period,
+      selectedStats: period,
+      width: 80,
+      style: plain,
+    });
+    assert.equal(heatmapBody.length, timelineBody.length);
+    const aligned = alignBodyHeights(heatmapBody, timelineBody);
+    assert.equal(aligned.heatmap.length, aligned.timeline.length);
+    assert.deepEqual(aligned.timeline, timelineBody);
+    const shortAligned = alignBodyHeights(["a", "b"], ["c"]);
+    assert.deepEqual(shortAligned.heatmap, ["a", "b"]);
+    assert.deepEqual(shortAligned.timeline, ["c", ""]);
   });
 
   it("formats local calendar dates at month and year boundaries", () => {

@@ -450,7 +450,6 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(groupedSessions.length, 2);
     assert.equal(groupedSessions[0].value, 2);
     assert.equal(groupedSessions[1].value, 1);
-    assert.equal(bucketDaysForRange(7), 1);
     assert.equal(bucketDaysForRange(30), 1);
     assert.equal(bucketDaysForRange(90), 3);
     assert.equal(bucketDaysForRange(365), 7);
