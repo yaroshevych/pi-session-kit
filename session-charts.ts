@@ -448,7 +448,7 @@ function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: Ch
   const columns = [
     [
       row("sessions", formatCount(totals.sessions)),
-      row("directories", formatCount(periodStats.projects.length)),
+      row("folders", formatCount(periodStats.projects.length)),
       row("prompts", formatCount(totals.prompts)),
       row("tools", formatCount(totals.toolCalls)),
     ],
@@ -459,10 +459,10 @@ function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: Ch
       row("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens)),
     ],
     [
-      row("longest streak", `${formatCount(periodStats.longestStreakDays)}d`),
-      row("longest session", formatDuration(periodStats.longestSessionMs)),
+      row("max streak", `${formatCount(periodStats.longestStreakDays)}d`),
+      row("max session", formatDuration(periodStats.longestSessionMs)),
       row("peak day", `${formatCount(periodStats.peakDayTokens)} tokens`),
-      row("busiest day", `${formatCount(periodStats.busiestDaySessions)} sessions`),
+      row("most in a day", `${formatCount(periodStats.busiestDaySessions)} sessions`),
     ],
   ];
   const widths = columns.map((column) => Math.max(...column.map((entry) => entry.plain.length)));

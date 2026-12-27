@@ -261,17 +261,17 @@ describe("session stats rendering", () => {
     assert.ok(text.includes("1y · Dec 27, 2025 – Dec 26, 2026"));
     // Two centered columns under the heatmap.
     assert.ok(text.includes("sessions 4"));
-    assert.ok(text.includes("directories 1"));
+    assert.ok(text.includes("folders 1"));
     assert.ok(text.includes("prompts 6"));
     assert.ok(text.includes("tools 8"));
     assert.ok(text.includes("tokens 165k"));
     assert.ok(text.includes("in 120k"));
     assert.ok(text.includes("out 30k"));
     assert.ok(text.includes("cache 15k"));
-    assert.ok(text.includes("longest streak 14d"));
-    assert.ok(text.includes("longest session 3d 14h"));
+    assert.ok(text.includes("max streak 14d"));
+    assert.ok(text.includes("max session 3d 14h"));
     assert.ok(text.includes("peak day 123m tokens"));
-    assert.ok(text.includes("busiest day 55 sessions"));
+    assert.ok(text.includes("most in a day 55 sessions"));
     assert.ok(!text.includes("cost"));
     assert.ok(!text.includes("Less"));
     assert.ok(!text.includes("More"));
@@ -313,12 +313,12 @@ describe("session stats rendering", () => {
     assert.equal(visible[monthIndex + 9], "");
 
     // Stats columns are centered and appear after the heatmap.
-    const statLine = visible.find((line) => line.includes("sessions 4") && line.includes("tokens 165k") && line.includes("longest streak 14d"));
+    const statLine = visible.find((line) => line.includes("sessions 4") && line.includes("tokens 165k") && line.includes("max streak 14d"));
     assert.ok(statLine);
     assert.ok(statLine.startsWith(" ".repeat(Math.floor((80 - (14 + 4 + 11 + 4 + 23)) / 2))));
     assert.ok(statLine.indexOf("sessions 4") < statLine.indexOf("tokens 165k"));
-    assert.ok(statLine.indexOf("tokens 165k") < statLine.indexOf("longest streak 14d"));
-    const statLine2 = visible.find((line) => line.includes("directories 1") && line.includes("in 120k") && line.includes("longest session 3d 14h"));
+    assert.ok(statLine.indexOf("tokens 165k") < statLine.indexOf("max streak 14d"));
+    const statLine2 = visible.find((line) => line.includes("folders 1") && line.includes("in 120k") && line.includes("max session 3d 14h"));
     assert.ok(statLine2);
     assert.ok(visible.findIndex((line) => line.includes("sessions 4")) > monthIndex + 7);
 
