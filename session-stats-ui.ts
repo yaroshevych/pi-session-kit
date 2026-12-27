@@ -60,9 +60,8 @@ function styleForTheme(theme: Theme): ChartStyle {
     error: (text) => theme.fg("error", text),
     inverse: (text) => theme.inverse(text),
     tab: (active, text, focused = false) => {
-      if (active && focused) return theme.style(text, { fg: "text", bg: "selectedBg", bold: true, underline: true });
       if (active) return theme.style(text, { fg: "text", bg: "selectedBg", bold: true });
-      if (focused) return theme.style(text, { fg: "warning", bold: true, underline: true });
+      if (focused) return theme.style(text, { fg: "warning", bold: true });
       return theme.fg("muted", text);
     },
     heat: (level, text) => {

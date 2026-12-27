@@ -459,17 +459,22 @@ function trims(line: string): string {
   return line.replace(/[ \t]+$/u, "");
 }
 
+function tabPart(active: boolean, focused: boolean, label: string, style: ChartStyle): DisplayPart {
+  const button = ` ${label} `;
+  return { plain: button, styled: style.tab(active, button, focused) };
+}
+
 export function renderStatsChrome(options: StatsChromeOptions): string[] {
   const { activeTab, width, style } = options;
   const focusedTab = options.focusedTab ?? null;
-  const title = clampAnsi(style.bold(style.accent("Session analytics")), width);
-  const heatmapTab = style.tab(activeTab === "heatmap", " 1 Heatmap ", focusedTab === "heatmap");
-  const timelineTab = style.tab(activeTab === "timeline", " 2 Timeline ", focusedTab === "timeline");
-  const tabs = `${heatmapTab} ${timelineTab}`;
-  const tabsPlain = " 1 Heatmap  2 Timeline";
-  const secondLine = tabsPlain.length > width ? truncatePlainStyled({ plain: tabsPlain, styled: tabs }, width) : tabs;
+  const title = clampAnsi(style.bold(style.accent("Session-kit stats")), width);
+  const heatmapTab = tabPart(activeTab === "heatmap", focusedTab === "heatmap", "1 Heatmap", style);
+  const timelineTab = tabPart(activeTab === "timeline", focusedTab === "timeline", "2 Timeline", style);
+  const tabsPlain = `${heatmapTab.plain}${timelineTab.plain}`;
+  const tabs = `${heatmapTab.styled}${timelineTab.styled}`;
+  const tabsLine = tabsPlain.length > width ? truncatePlainStyled({ plain: tabsPlain, styled: tabs }, width) : tabs;
   const rule = style.rule("─".repeat(Math.max(1, width)));
-  return [title, secondLine, rule];
+  return [rule, title, rule, tabsLine];
 }
 
 export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle; focusRow?: "main" | "sub" }): string[] {
@@ -509,9 +514,10 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   const lines: string[] = [];
 
   const focusedMetric = options.focusedMetric ?? null;
-  const metricTabPlain = HEATMAP_METRICS.map((m) => ` ${HEATMAP_LABELS[m]} `).join(" ");
-  const leftPlain = `Activity ${metricTabPlain}`;
-  const leftStyled = `${style.muted("Activity")} ${HEATMAP_METRICS.map((m) => style.tab(m === metric, ` ${HEATMAP_LABELS[m]} `, focusedMetric === m)).join(" ")}`;
+  const metricTabs = HEATMAP_METRICS.map((m) => tabPart(m === metric, focusedMetric === m, HEATMAP_LABELS[m], style));
+  const leftPlain = `Activity ${metricTabs.map((part) => part.plain).join("")}`;
+  const leftStyled = `${style.muted("Activity")} ${metricTabs.map((part) => part.styled).join("")}`;
+
   const rightPlain = "m metric";
   const rightStyled = `${style.bold(style.text("m"))} ${style.muted("metric")}`;
   const leftMax = Math.max(0, width - rightPlain.length - 1);
@@ -520,17 +526,16 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     leftPart = { plain: leftPlain, styled: leftStyled };
   } else {
     const barMetric = focusedMetric ?? metric;
-    const activeTabPlain = ` ${HEATMAP_LABELS[barMetric]} `;
-    const activeTabStyled = style.tab(barMetric === metric, activeTabPlain, true);
-    const compactPlain = `Activity ${activeTabPlain}`;
+    const activeTab = tabPart(barMetric === metric, true, HEATMAP_LABELS[barMetric], style);
+    const compactPlain = `Activity ${activeTab.plain}`;
     if (compactPlain.length <= leftMax) {
-      leftPart = { plain: compactPlain, styled: `${style.muted("Activity")} ${activeTabStyled}` };
+      leftPart = { plain: compactPlain, styled: `${style.muted("Activity")} ${activeTab.styled}` };
     } else {
-      leftPart = activeTabPlain.length <= leftMax
-        ? { plain: activeTabPlain, styled: activeTabStyled }
+      leftPart = activeTab.plain.length <= leftMax
+        ? activeTab
         : {
-            plain: activeTabPlain.slice(0, Math.max(0, leftMax - 1)) + (leftMax > 0 ? "…" : ""),
-            styled: truncatePlainStyled({ plain: activeTabPlain, styled: activeTabStyled }, leftMax),
+            plain: activeTab.plain.slice(0, Math.max(0, leftMax - 1)) + (leftMax > 0 ? "…" : ""),
+            styled: truncatePlainStyled(activeTab, leftMax),
           };
     }
   }
@@ -776,7 +781,7 @@ export function renderLoadingPanel(options: {
   const bar = `${style.accent("█".repeat(filled))}${style.dim("░".repeat(barWidth - filled))}`;
   const label = total > 0 ? `${prefix}${bar}${suffix}` : prefix;
   return [
-    style.bold(style.accent("Session analytics")),
+    style.bold(style.accent("Session-kit stats")),
     "",
     label,
     "",
@@ -787,7 +792,7 @@ export function renderLoadingPanel(options: {
 export function renderErrorPanel(options: { width: number; style: ChartStyle; message: string }): string[] {
   const { width, style, message } = options;
   return [
-    style.bold(style.accent("Session analytics")),
+    style.bold(style.accent("Session-kit stats")),
     "",
     style.error("Could not load session analytics"),
     style.error(truncateText(message, Math.max(1, width))),

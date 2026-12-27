@@ -38,7 +38,7 @@ Archives remain alongside their source session as `<session>.jsonl.zip`. The sou
 
 The extension uses Pi's configured agent and session directories, including `--agent-dir`, `--session-dir`, `PI_CODING_AGENT_DIR`, and `PI_CODING_AGENT_SESSION_DIR`.
 
-## Session analytics
+## Session-kit stats
 
 Open the analytics screen with `/session-stats` or choose **Session stats...** from `/session-kit`. It always shows all projects.
 

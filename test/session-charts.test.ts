@@ -77,9 +77,8 @@ function mockStyle(variant: "dark" | "light", calls?: { heat: number[]; tabs: bo
     tab: (active, text, focused = false) => {
       calls?.tabs.push(active);
       calls?.tabFocus?.push(focused);
-      if (active && focused) return `\x1b[48;5;${variant === "dark" ? 238 : 254}m\x1b[1m\x1b[4m${text}\x1b[0m`;
       if (active) return `\x1b[48;5;${variant === "dark" ? 238 : 254}m\x1b[1m${text}\x1b[0m`;
-      if (focused) return `\x1b[33m\x1b[1m\x1b[4m${text}\x1b[0m`;
+      if (focused) return `\x1b[33m\x1b[1m${text}\x1b[0m`;
       return `${code(90)}${text}\x1b[0m`;
     },
     heat: (level, text) => {
@@ -542,9 +541,14 @@ describe("session stats rendering", () => {
     for (const width of [40, 80, 120]) {
       const chrome = renderStatsChrome({ activeTab: "heatmap", width, style: mockStyle("dark") });
       assertFits(chrome, width);
-      assert.ok(stripAnsi(chrome.join(" ")).includes("Session analytics"));
+      assert.ok(stripAnsi(chrome.join(" ")).includes("Session-kit stats"));
       assert.ok(stripAnsi(chrome.join(" ")).includes("1 Heatmap"));
       assert.ok(!stripAnsi(chrome.join(" ")).includes("All projects"));
+      assert.ok(stripAnsi(chrome[0]).startsWith("───"));
+      assert.equal(stripAnsi(chrome[1]), "Session-kit stats");
+      assert.equal(stripAnsi(chrome[2]), "─".repeat(width));
+      assert.ok(stripAnsi(chrome[3]).includes("1 Heatmap"));
+      assert.equal(chrome.length, 4);
       const mainFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle(), focusRow: "main" });
       assertFits(mainFooter, width);
       assert.equal(mainFooter[0], "");
