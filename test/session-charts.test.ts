@@ -272,7 +272,7 @@ describe("session stats rendering", () => {
     assert.ok(text.includes("max session 3d 14h"));
     assert.ok(text.includes("peak day 123m tokens"));
     assert.ok(text.includes("most in a day 55 sessions"));
-    const expectedStatPad = Math.floor((80 - ((8 + 1 + 6) + 4 + (6 + 1 + 6) + 4 + (13 + 1 + 13))) / 2);
+    const expectedStatPad = Math.floor((80 - ((8 + 1 + 1) + 4 + (6 + 1 + 6) + 4 + (13 + 1 + 11))) / 2);
     const heatStatLine = visible.find((line) => line.includes("sessions 4") && line.includes("tokens 165k"));
     assert.ok(heatStatLine);
     assert.equal(heatStatLine.indexOf("sessions 4"), expectedStatPad);
@@ -304,8 +304,7 @@ describe("session stats rendering", () => {
     assertFits(altHeat, 80);
     const altStatLine = altHeat.map(stripAnsi).find((line) => line.includes("sessions 1.2k") && line.includes("tokens 3.5m"));
     assert.ok(altStatLine);
-    assert.equal(altStatLine.indexOf("sessions 1.2k"), expectedStatPad);
-    assert.equal(altStatLine.indexOf("tokens"), heatStatLine.indexOf("tokens"));
+    assert.ok(altStatLine.indexOf("sessions 1.2k") < altStatLine.indexOf("tokens"));
     assert.ok(!text.includes("cost"));
     assert.ok(!text.includes("Less"));
     assert.ok(!text.includes("More"));
@@ -475,7 +474,13 @@ describe("session stats rendering", () => {
         row("other", 742_700, 0.4),
       ],
     });
-    const selected = periodStats("2026-12-18", "2026-12-20", { totals: selectedTotals });
+    const selected = periodStats("2026-12-18", "2026-12-20", {
+      totals: selectedTotals,
+      longestStreakDays: 2,
+      longestSessionMs: 5 * 60 * 60 * 1000,
+      peakDayTokens: 50_000,
+      busiestDaySessions: 4,
+    });
     const buckets = makeBuckets(today, 30, [0, 0, 5, 12, 0, 2, 9, 30, 0, 4, 16, 7]);
     const selectedIndex = 25;
 
@@ -556,12 +561,19 @@ describe("session stats rendering", () => {
     assert.ok(text.includes("in 40k"));
     assert.ok(text.includes("out 5k"));
     assert.ok(text.includes("cache 0"));
+    assert.ok(text.includes("max streak 2d"));
+    assert.ok(text.includes("max session 5h"));
+    assert.ok(text.includes("peak day 50k tokens"));
+    assert.ok(text.includes("most in a day 4 sessions"));
     const mediumColumns = medium.map(stripAnsi);
     const statLine = mediumColumns.find((line) => line.includes("sessions 3") && line.includes("tokens 45k"));
     assert.ok(statLine);
-    const fixedLeftWidth = Math.max("sessions".length, "folders".length, "prompts".length, "tools".length) + 1 + 6;
-    const fixedRightWidth = Math.max("tokens".length, "in".length, "out".length, "cache".length) + 1 + 6;
-    const expectedPad = Math.floor((100 - (fixedLeftWidth + 4 + fixedRightWidth)) / 2);
+    const boundColumnWidths = [
+      Math.max(8 + 1 + 2, 7 + 1 + 1, 7 + 1 + 3, 5 + 1 + 3),
+      Math.max(6 + 1 + 6, 2 + 1 + 6, 3 + 1 + 6, 5 + 1 + 6),
+      Math.max(10 + 1 + 2, 11 + 1 + 8, 8 + 1 + 8, 13 + 1 + 10),
+    ];
+    const expectedPad = Math.floor((100 - (boundColumnWidths.reduce((sum, value) => sum + value, 0) + 4 * 2)) / 2);
     assert.equal(statLine.indexOf("sessions 3"), expectedPad);
     const otherSelected = periodStats("2026-12-15", "2026-12-17", {
       totals: totals({
@@ -835,9 +847,27 @@ describe("session stats rendering", () => {
     assert.deepEqual(timelineTargets.filter((target) => target.kind === "metric").map((target) => target.metric), ["tokens", "sessions", "prompts", "toolCalls"]);
   });
 
-  it("pads heatmap and timeline bodies to the same height", () => {
+  it("aligns heatmap and timeline stat columns and height", () => {
     const plain = plainStyle();
-    const period = periodStats(today, today, { totals: totals({ sessions: 1, usageRecords: 1 }) });
+    const period = periodStats(today, today, {
+      totals: totals({
+        sessions: 10,
+        prompts: 20,
+        toolCalls: 30,
+        inputTokens: 50_000,
+        outputTokens: 10_000,
+        cacheReadTokens: 5_000,
+        usageRecords: 10,
+        missingUsage: 1,
+      }),
+    });
+    const selectedPeriod = periodStats(today, today, {
+      totals: totals({ sessions: 3, prompts: 9, toolCalls: 12, inputTokens: 20_000, outputTokens: 5_000, usageRecords: 1 }),
+      longestStreakDays: 1,
+      longestSessionMs: 60_000,
+      peakDayTokens: 25_000,
+      busiestDaySessions: 3,
+    });
     const heatmapBody = renderHeatmapBody({
       today,
       rangeDays: 30,
@@ -854,11 +884,21 @@ describe("session stats rendering", () => {
       buckets: makeBuckets(today, 30, [1, 2, 3]),
       selectedIndex: 29,
       periodStats: period,
-      selectedStats: period,
+      selectedStats: selectedPeriod,
       width: 80,
       style: plain,
     });
     assert.equal(heatmapBody.length, timelineBody.length);
+    const heatmapLines = heatmapBody.map(stripAnsi);
+    const timelineLines = timelineBody.map(stripAnsi);
+    const heatmapStatLine = heatmapLines.find((line) => line.includes("sessions 1") && line.includes("tokens") && line.includes("max streak"));
+    const timelineStatLine = timelineLines.find((line) => line.includes("sessions 3") && line.includes("tokens") && line.includes("max streak"));
+    assert.ok(heatmapStatLine);
+    assert.ok(timelineStatLine);
+    assert.equal(heatmapLines.indexOf(heatmapStatLine), timelineLines.indexOf(timelineStatLine));
+    for (const label of ["sessions", "tokens", "max streak"]) {
+      assert.equal(heatmapStatLine.indexOf(label), timelineStatLine.indexOf(label));
+    }
     const aligned = alignBodyHeights(heatmapBody, timelineBody);
     assert.equal(aligned.heatmap.length, aligned.timeline.length);
     assert.deepEqual(aligned.timeline, timelineBody);

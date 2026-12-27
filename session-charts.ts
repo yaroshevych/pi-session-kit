@@ -366,33 +366,47 @@ function centerRendered(line: string, width: number): string {
   return " ".repeat(Math.floor((width - len) / 2)) + line;
 }
 
-function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: ChartStyle): string[] {
-  const totals = periodStats.totals;
+function maxCompactWidth(value: number): number {
+  if (!Number.isFinite(value) || value < 1000) {
+    return String(Math.max(0, Math.floor(Math.abs(value)))).length;
+  }
+  if (value < 1_000_000) {
+    return String(Math.floor(value / 1000)).length + 3;
+  }
+  return 6;
+}
+
+function buildStatsColumns(bounds: PeriodStats, style: ChartStyle, stats: PeriodStats = bounds): DisplayPart[][] {
+  const boundTotals = bounds.totals;
+  const totals = stats.totals;
   const row = (label: string, value: string, valueWidth: number): DisplayPart => ({
     plain: `${label} ${value.padEnd(valueWidth, " ")}`,
     styled: `${style.muted(label)} ${style.accent(value)}${" ".repeat(Math.max(0, valueWidth - value.length))}`,
   });
-  const columns = [
+  return [
     [
-      row("sessions", formatCount(totals.sessions), 6),
-      row("folders", formatCount(periodStats.projects.length), 6),
-      row("prompts", formatCount(totals.prompts), 6),
-      row("tools", formatCount(totals.toolCalls), 6),
+      row("sessions", formatCount(totals.sessions), maxCompactWidth(boundTotals.sessions)),
+      row("folders", formatCount(stats.projects.length), maxCompactWidth(bounds.projects.length)),
+      row("prompts", formatCount(totals.prompts), maxCompactWidth(boundTotals.prompts)),
+      row("tools", formatCount(totals.toolCalls), maxCompactWidth(boundTotals.toolCalls)),
     ],
     [
-      row("tokens", formatCount(totalTokens(totals)), 6),
-      row("in", formatCount(totals.inputTokens), 6),
-      row("out", formatCount(totals.outputTokens), 6),
-      row("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens), 6),
+      row("tokens", formatCount(totalTokens(totals)), maxCompactWidth(totalTokens(boundTotals))),
+      row("in", formatCount(totals.inputTokens), maxCompactWidth(boundTotals.inputTokens)),
+      row("out", formatCount(totals.outputTokens), maxCompactWidth(boundTotals.outputTokens)),
+      row("cache", formatCount(totals.cacheReadTokens + totals.cacheWriteTokens), maxCompactWidth(boundTotals.cacheReadTokens + boundTotals.cacheWriteTokens)),
     ],
     [
-      row("max streak", `${formatCount(periodStats.longestStreakDays)}d`, 13),
-      row("max session", formatDuration(periodStats.longestSessionMs), 13),
-      row("peak day", `${formatCount(periodStats.peakDayTokens)} tokens`, 13),
-      row("most in a day", `${formatCount(periodStats.busiestDaySessions)} sessions`, 13),
+      row("max streak", `${formatCount(stats.longestStreakDays)}d`, maxCompactWidth(bounds.longestStreakDays) + 1),
+      row("max session", formatDuration(stats.longestSessionMs), 8),
+      row("peak day", `${formatCount(stats.peakDayTokens)} tokens`, maxCompactWidth(bounds.peakDayTokens) + " tokens".length),
+      row("most in a day", `${formatCount(stats.busiestDaySessions)} sessions`, maxCompactWidth(bounds.busiestDaySessions) + " sessions".length),
     ],
   ];
-  return renderCenteredColumns(columns, width);
+}
+
+function renderHeatmapColumns(periodStats: PeriodStats, width: number, style: ChartStyle): string[] {
+  return renderCenteredColumns(buildStatsColumns(periodStats, style), width);
 }
 
 function renderCenteredColumns(columns: DisplayPart[][], width: number): string[] {
@@ -624,7 +638,7 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     }
   }
   const monthLine = trims(monthChars.join(""));
-  if (monthLine) lines.push(" ".repeat(gridPad) + style.dim(monthLine));
+  lines.push(" ".repeat(gridPad) + style.dim(monthLine));
 
   const rowLabels: Record<number, string> = { 1: "Mo", 3: "We", 5: "Fr" };
   for (let row = 0; row < 7; row++) {
@@ -741,31 +755,11 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   }
   lines.push(" ".repeat(chartPad) + style.muted(trims(axis.join(""))));
 
-  const st = selectedStats.totals;
-  const statValueWidth = 6;
-  const statRow = (label: string, value: string): DisplayPart => ({
-    plain: `${label} ${value.padEnd(statValueWidth, " ")}`,
-    styled: `${style.muted(label)} ${style.accent(value)}${" ".repeat(Math.max(0, statValueWidth - value.length))}`,
-  });
   lines.push("");
-  lines.push(...renderCenteredColumns([
-    [
-      statRow("sessions", formatCount(st.sessions)),
-      statRow("folders", formatCount(selectedStats.projects.length)),
-      statRow("prompts", formatCount(st.prompts)),
-      statRow("tools", formatCount(st.toolCalls)),
-    ],
-    [
-      statRow("tokens", formatCount(totalTokens(st))),
-      statRow("in", formatCount(st.inputTokens)),
-      statRow("out", formatCount(st.outputTokens)),
-      statRow("cache", formatCount(st.cacheReadTokens + st.cacheWriteTokens)),
-    ],
-  ], width));
+  lines.push(...renderCenteredColumns(buildStatsColumns(periodStats, style, selectedStats), width));
 
   const notes = buildPeriodNotes(periodStats, width, style);
   if (notes.length > 0) {
-    lines.push("");
     lines.push(...notes);
   }
 
