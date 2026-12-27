@@ -88,12 +88,12 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let scan: ScanStatsResult | undefined;
 
   let tab: StatsTab = "heatmap";
-  let focusRow: "main" | "sub" = "main";
+  let focusRow: "main" | "sub" | "chart" = "main";
   let focusedMainTab: StatsTab = "heatmap";
   let focusedMetric: HeatmapMetric = "tokens";
   let heatmapMetric: HeatmapMetric = "tokens";
   let heatmapRange: HeatmapRange = 365;
-  let timelineMetric: TimelineMetric = "sessions";
+  let timelineMetric: TimelineMetric = "tokens";
   let timelineRange: 7 | 30 | 90 = 30;
   let timelineSelectedIndex = 29;
 
@@ -103,7 +103,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   function activateTab(next: StatsTab): void {
     tab = next;
     focusedMainTab = next;
-    if (next === "heatmap") focusedMetric = heatmapMetric;
+    focusedMetric = next === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
   }
 
   function clearCaches(): void {
@@ -227,6 +227,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
           today,
           rangeDays: timelineRange,
           metric: timelineMetric,
+          focusedMetric: focusRow === "sub" ? focusedMetric : null,
           buckets,
           selectedIndex: timelineSelectedIndex,
           periodStats: period,
@@ -288,6 +289,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
           focusedMetric = heatmapMetric;
         } else {
           timelineMetric = nextTimelineMetric(timelineMetric);
+          focusedMetric = timelineMetric as HeatmapMetric;
         }
         tui.requestRender();
         return;
@@ -305,9 +307,13 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       }
 
       if (matchesKey(data, "up")) {
-        if (focusRow === "sub") {
+        if (focusRow === "chart") {
+          focusRow = "sub";
+          tui.requestRender();
+        } else if (focusRow === "sub") {
           focusRow = "main";
           focusedMainTab = tab;
+          focusedMetric = tab === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
           tui.requestRender();
         }
         return;
@@ -315,7 +321,10 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       if (matchesKey(data, "down")) {
         if (focusRow === "main") {
           focusRow = "sub";
-          if (tab === "heatmap") focusedMetric = heatmapMetric;
+          focusedMetric = tab === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
+          tui.requestRender();
+        } else if (focusRow === "sub" && tab === "timeline") {
+          focusRow = "chart";
           tui.requestRender();
         }
         return;
@@ -330,32 +339,34 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         if (matchesKey(data, "enter")) {
           activateTab(focusedMainTab);
           focusRow = "sub";
-          if (tab === "heatmap") focusedMetric = heatmapMetric;
+          focusedMetric = tab === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
           tui.requestRender();
         }
         return;
       }
 
-      if (tab === "heatmap") {
+      if (focusRow === "chart") {
         if (matchesKey(data, "left")) {
-          focusedMetric = previousHeatmapMetric(focusedMetric);
-          tui.requestRender();
+          timelineSelectedIndex = Math.max(0, timelineSelectedIndex - 1);
         } else if (matchesKey(data, "right")) {
-          focusedMetric = nextHeatmapMetric(focusedMetric);
-          tui.requestRender();
-        } else if (matchesKey(data, "enter")) {
-          heatmapMetric = focusedMetric;
-          tui.requestRender();
+          timelineSelectedIndex = Math.min(bucketCount(timelineRange) - 1, timelineSelectedIndex + 1);
+        } else {
+          return;
         }
+        tui.requestRender();
         return;
       }
 
       if (matchesKey(data, "left")) {
-        timelineSelectedIndex = Math.max(0, timelineSelectedIndex - 1);
+        focusedMetric = previousHeatmapMetric(focusedMetric);
       } else if (matchesKey(data, "right")) {
-        timelineSelectedIndex = Math.min(bucketCount(timelineRange) - 1, timelineSelectedIndex + 1);
+        focusedMetric = nextHeatmapMetric(focusedMetric);
       } else if (matchesKey(data, "enter")) {
-        // Bucket is already selected; Enter applies the current bucket view.
+        if (tab === "heatmap") {
+          heatmapMetric = focusedMetric;
+        } else {
+          timelineMetric = focusedMetric;
+        }
       } else {
         return;
       }

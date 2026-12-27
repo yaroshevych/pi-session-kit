@@ -459,17 +459,29 @@ describe("session stats rendering", () => {
       });
       assertFits(lines, width);
       const text = lines.join("\n");
-      assert.ok(text.includes("Activity · Tokens · 30d"));
+      const visible = lines.map(stripAnsi);
+      assert.ok(text.includes(`30d · ${formatDayRange(addDays(today, -29), today)}`));
+      assert.ok(text.includes("m metric"));
+      if (width >= 60) {
+        assert.ok(text.includes("Tokens"));
+        assert.ok(text.includes("Sessions"));
+        assert.ok(text.includes("Prompts"));
+        assert.ok(text.includes("Tool calls"));
+        assert.ok(text.includes("r range"));
+      }
+      assert.ok(!text.includes("Activity"));
       assert.ok(text.includes("sessions 42"));
       assert.ok(text.includes("prompts 318"));
+      assert.ok(!text.includes("Models"));
+      assert.ok(!text.includes("Providers"));
+      assert.ok(!text.includes("Projects"));
+      const baseline = visible.find((line) => /^ *─+$/.test(line));
+      assert.ok(baseline);
+      const baselineWidth = baseline.trim().length;
+      assert.equal(baseline.length - baseline.trimStart().length, Math.floor((width - baselineWidth) / 2));
       if (width >= 80) {
         assert.ok(text.includes("tools 962"));
         assert.ok(text.includes("tokens 1.8m"));
-        assert.ok(text.includes("Models"));
-        assert.ok(text.includes("Providers"));
-        assert.ok(text.includes("Projects"));
-        assert.ok(text.includes("claude-sonnet 65%"));
-        assert.ok(text.includes("anthropic 81%"));
         assert.ok(text.includes("historical copies excluded"));
       }
     }
@@ -492,10 +504,10 @@ describe("session stats rendering", () => {
     assert.ok(!text.includes("imported"));
     assert.ok(text.includes("1 response without usage"));
     assert.ok(!text.includes("cost"));
-    assert.ok(text.includes("claude-sonnet 65%"));
-    assert.ok(text.includes("gemini-pro 8%"));
-    assert.ok(text.includes("anthropic 81%"));
-    assert.ok(text.includes("pi-session-kit 60%"));
+    assert.ok(!text.includes("Models"));
+    assert.ok(!text.includes("Providers"));
+    assert.ok(!text.includes("Projects"));
+    assert.ok(!text.includes("claude-sonnet"));
 
     // 7-day and 90-day buckets render with their labels.
     const weekBuckets = makeBuckets(today, 7, [1, 2, 3, 4, 5, 6, 7]);
@@ -511,7 +523,8 @@ describe("session stats rendering", () => {
       style: plainStyle(),
     });
     assertFits(week, 80);
-    assert.ok(week.join("\n").includes("Activity · Sessions · 7d"));
+    assert.ok(week.join("\n").includes(`7d · ${formatDayRange(addDays(today, -6), today)}`));
+    assert.ok(week.join("\n").includes("Tokens  Sessions  Prompts  Tool calls"));
 
     const quarterBuckets = makeBuckets(today, 90, [1, 0, 3, 5, 2, 4, 1, 0]);
     assert.equal(quarterBuckets.length, 30);
@@ -527,7 +540,7 @@ describe("session stats rendering", () => {
       style: plainStyle(),
     });
     assertFits(quarter, 100);
-    assert.ok(quarter.join("\n").includes("Activity · Sessions · 90d"));
+    assert.ok(quarter.join("\n").includes(`90d · ${formatDayRange(addDays(today, -89), today)}`));
     assert.ok(quarter.join("\n").includes(formatDayRange(quarterBuckets[0].fromDay, quarterBuckets[0].toDay)));
   });
 
@@ -614,9 +627,13 @@ describe("session stats rendering", () => {
       assert.ok(!heatmapFooter.join(" ").includes("esc"));
       const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle(), focusRow: "sub" });
       assertFits(timelineFooter, width);
-      assert.ok(timelineFooter.join(" ").includes("bucket"));
-      if (width >= 80) assert.ok(timelineFooter.join(" ").includes("range"));
+      assert.ok(timelineFooter.join(" ").includes("metric"));
+      if (width >= 80) assert.ok(timelineFooter.join(" ").includes("bucket"));
       assert.ok(!timelineFooter.join(" ").includes("esc"));
+      const chartFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle(), focusRow: "chart" });
+      assertFits(chartFooter, width);
+      assert.ok(chartFooter.join(" ").includes("bucket"));
+      assert.ok(chartFooter.join(" ").includes("metric"));
       const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
       assertFits(loading, width);
       assert.ok(stripAnsi(loading.join("\n")).includes("3/10"));

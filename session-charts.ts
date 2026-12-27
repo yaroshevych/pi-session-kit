@@ -5,7 +5,6 @@ import {
   parseDayKey,
   totalTokens,
   type AggregateTotals,
-  type BreakdownRow,
   type DayMetrics,
   type HeatmapMetric,
   type PeriodStats,
@@ -67,6 +66,7 @@ export type TimelineBodyOptions = {
   today: string;
   rangeDays: 7 | 30 | 90;
   metric: TimelineMetric;
+  focusedMetric?: HeatmapMetric | null;
   buckets: TimelineBucket[];
   selectedIndex: number;
   periodStats: PeriodStats;
@@ -78,22 +78,12 @@ export type TimelineBodyOptions = {
 type DisplayPart = { plain: string; styled: string };
 
 const HEATMAP_METRICS: HeatmapMetric[] = ["tokens", "sessions", "prompts", "toolCalls"];
-const TIMELINE_METRICS: TimelineMetric[] = ["tokens", "sessions", "prompts", "inputTokens", "outputTokens", "cacheTokens", "toolCalls"];
+const TIMELINE_METRICS: TimelineMetric[] = ["tokens", "sessions", "prompts", "toolCalls"];
 const HEATMAP_LABELS: Record<HeatmapMetric, string> = {
   sessions: "Sessions",
   prompts: "Prompts",
   tokens: "Tokens",
   toolCalls: "Tool calls",
-};
-const TIMELINE_LABELS: Record<TimelineMetric, string> = {
-  tokens: "Tokens",
-  sessions: "Sessions",
-  prompts: "Prompts",
-  inputTokens: "Input tokens",
-  outputTokens: "Output tokens",
-  cacheTokens: "Cache tokens",
-  toolCalls: "Tool calls",
-  cost: "Est. cost",
 };
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const GRAPH_ROWS = 4;
@@ -505,6 +495,50 @@ function tabPart(active: boolean, focused: boolean, label: string, style: ChartS
   return { plain: button, styled: style.tab(active, button, focused) };
 }
 
+function renderMetricBar(metric: TimelineMetric, focusedMetric: HeatmapMetric | null, width: number, style: ChartStyle): string {
+  const metricTabs = HEATMAP_METRICS.map((m) => tabPart(m === metric, focusedMetric === m, HEATMAP_LABELS[m], style));
+  const leftPlain = metricTabs.map((part) => part.plain).join("");
+  const leftStyled = metricTabs.map((part) => part.styled).join("");
+
+  const rightPlain = "m metric";
+  const rightStyled = `${style.bold(style.text("m"))} ${style.muted("metric")}`;
+  const leftMax = Math.max(0, width - rightPlain.length - 1);
+  let leftPart: DisplayPart;
+  if (leftPlain.length <= leftMax) {
+    leftPart = { plain: leftPlain, styled: leftStyled };
+  } else {
+    const active = HEATMAP_METRICS.includes(metric as HeatmapMetric) ? metric as HeatmapMetric : "tokens";
+    const barMetric = focusedMetric ?? active;
+    const activeTab = tabPart(barMetric === metric, true, HEATMAP_LABELS[barMetric], style);
+    const compactPlain = activeTab.plain;
+    if (compactPlain.length <= leftMax) {
+      leftPart = { plain: compactPlain, styled: activeTab.styled };
+    } else {
+      leftPart = activeTab.plain.length <= leftMax
+        ? activeTab
+        : {
+            plain: activeTab.plain.slice(0, Math.max(0, leftMax - 1)) + (leftMax > 0 ? "…" : ""),
+            styled: truncatePlainStyled(activeTab, leftMax),
+          };
+    }
+  }
+  return centerWithRight(leftPart, { plain: rightPlain, styled: rightStyled }, width);
+}
+
+function renderRangeLine(rangeText: string, width: number, style: ChartStyle): string {
+  const rangeHintPlain = "r range";
+  const rangeHintStyled = `${style.bold(style.text("r"))} ${style.muted("range")}`;
+  const rangePad = Math.max(0, Math.floor((width - rangeText.length) / 2));
+  const hintStart = width - rangeHintPlain.length;
+  if (rangePad + rangeText.length + 1 <= hintStart) {
+    return clampAnsi(
+      `${" ".repeat(rangePad)}${style.dim(rangeText)}${" ".repeat(hintStart - (rangePad + rangeText.length))}${rangeHintStyled}`,
+      width,
+    );
+  }
+  return clampAnsi(centerStyled(rangeText, style.dim(rangeText), width), width);
+}
+
 export function renderStatsChrome(options: StatsChromeOptions): string[] {
   const { activeTab, width, style } = options;
   const focusedTab = options.focusedTab ?? null;
@@ -531,7 +565,7 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
   return [rule, titleLine, rule, tabsLine];
 }
 
-export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle; focusRow?: "main" | "sub" }): string[] {
+export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle; focusRow?: "main" | "sub" | "chart" }): string[] {
   const { activeTab, width, style } = options;
   const focusRow = options.focusRow ?? "main";
   if (activeTab === "heatmap") {
@@ -539,9 +573,9 @@ export function renderStatsFooter(options: { activeTab: StatsTab; width: number;
   }
   const pairs: Array<[string, string]> = focusRow === "main"
     ? [["←→", "tabs"], ["enter", "open"], ["↓", "content"]]
-    : activeTab === "heatmap"
-      ? [["←→", "metric"], ["enter", "select"], ["↑", "tabs"]]
-      : [["←→", "bucket"], ["↑", "tabs"], ["r", "range"], ["m", "metric"]];
+    : focusRow === "chart"
+      ? [["←→", "bucket"], ["↑", "metric"]]
+      : [["←→", "metric"], ["enter", "select"], ["↑", "tabs"], ["↓", "bucket"]];
   const formatPair = (key: string, label: string): string => `${style.bold(style.text(key))} ${style.muted(label)}`;
   const chosen: Array<[string, string]> = [];
   let plainLength = 1;
@@ -569,50 +603,14 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   lines.push("");
 
   const focusedMetric = options.focusedMetric ?? null;
-  const metricTabs = HEATMAP_METRICS.map((m) => tabPart(m === metric, focusedMetric === m, HEATMAP_LABELS[m], style));
-  const leftPlain = metricTabs.map((part) => part.plain).join("");
-  const leftStyled = metricTabs.map((part) => part.styled).join("");
-
-  const rightPlain = "m metric";
-  const rightStyled = `${style.bold(style.text("m"))} ${style.muted("metric")}`;
-  const leftMax = Math.max(0, width - rightPlain.length - 1);
-  let leftPart: DisplayPart;
-  if (leftPlain.length <= leftMax) {
-    leftPart = { plain: leftPlain, styled: leftStyled };
-  } else {
-    const barMetric = focusedMetric ?? metric;
-    const activeTab = tabPart(barMetric === metric, true, HEATMAP_LABELS[barMetric], style);
-    const compactPlain = activeTab.plain;
-    if (compactPlain.length <= leftMax) {
-      leftPart = { plain: compactPlain, styled: activeTab.styled };
-    } else {
-      leftPart = activeTab.plain.length <= leftMax
-        ? activeTab
-        : {
-            plain: activeTab.plain.slice(0, Math.max(0, leftMax - 1)) + (leftMax > 0 ? "…" : ""),
-            styled: truncatePlainStyled(activeTab, leftMax),
-          };
-    }
-  }
-  lines.push(centerWithRight(leftPart, { plain: rightPlain, styled: rightStyled }, width));
+  lines.push(renderMetricBar(metric, focusedMetric, width, style));
   lines.push("");
   lines.push("");
 
   const rangeLabel = rangeDays === 365 ? "1y" : `${rangeDays}d`;
   const groupNote = grid.groupWeeks > 1 ? ` · ${grid.groupWeeks}w/col` : "";
   const rangeText = `${rangeLabel} · ${formatDayRange(grid.rangeStartDay, grid.rangeEndDay)}${groupNote}`;
-  const rangeHintPlain = "r range";
-  const rangeHintStyled = `${style.bold(style.text("r"))} ${style.muted("range")}`;
-  const rangePad = Math.max(0, Math.floor((width - rangeText.length) / 2));
-  const hintStart = width - rangeHintPlain.length;
-  if (rangePad + rangeText.length + 1 <= hintStart) {
-    lines.push(clampAnsi(
-      `${" ".repeat(rangePad)}${style.dim(rangeText)}${" ".repeat(hintStart - (rangePad + rangeText.length))}${rangeHintStyled}`,
-      width,
-    ));
-  } else {
-    lines.push(centerStyled(rangeText, style.dim(rangeText), width));
-  }
+  lines.push(renderRangeLine(rangeText, width, style));
 
   lines.push("");
 
@@ -699,23 +697,22 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
 
 export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   const { today, rangeDays, metric, buckets, selectedIndex, periodStats, selectedStats, width, style } = options;
-  const lines: string[] = [];
   if (buckets.length === 0) return [style.dim("No data")];
 
+  const lines: string[] = [];
+  lines.push("");
+  lines.push(renderMetricBar(metric, options.focusedMetric ?? null, width, style));
+  lines.push("");
+  lines.push("");
+
   const startDay = addDays(today, -(rangeDays - 1));
-  const metricLabel = TIMELINE_LABELS[metric];
-  const titleLeft: DisplayPart = {
-    plain: `Activity · ${metricLabel} · ${rangeDays}d`,
-    styled: `${style.bold(style.accent("Activity"))}${style.dim(" · ")}${style.text(metricLabel)}${style.dim(` · ${rangeDays}d`)}`,
-  };
-  const titleRight: DisplayPart = {
-    plain: formatDayRange(startDay, today),
-    styled: style.dim(formatDayRange(startDay, today)),
-  };
-  lines.push(joinLeftRight(titleLeft, titleRight, width, style));
+  const rangeText = `${rangeDays}d · ${formatDayRange(startDay, today)}`;
+  lines.push(renderRangeLine(rangeText, width, style));
+  lines.push("");
 
   const totals = periodStats.totals;
   lines.push(...buildSummaryLines(totals, width, style));
+  lines.push("");
 
   const clampIndex = Math.max(0, Math.min(buckets.length - 1, selectedIndex));
   const graphWidth = Math.max(10, width - 2);
@@ -727,9 +724,10 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   const selectedVisible = clampIndex - startIndex;
 
   const maxValue = Math.max(0, ...buckets.map((bucket) => bucket.value));
-  lines.push("");
+  const chartWidth = Math.max(1, visibleCount * cellWidth - (cellWidth - 1));
+  const chartPad = Math.max(0, Math.floor((width - chartWidth) / 2));
   for (let row = 0; row < GRAPH_ROWS; row++) {
-    let line = "  ";
+    let line = " ".repeat(chartPad);
     for (let index = 0; index < visible.length; index++) {
       const bucket = visible[index];
       const height = bucket.value <= 0 || maxValue <= 0
@@ -739,14 +737,15 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
       const char = filled ? "█" : " ";
       const selected = index === selectedVisible;
       const styled = filled ? style.bar(selected, char) : char;
-      line += styled + (cellWidth === 2 ? " " : "");
+      line += styled;
+      if (index < visible.length - 1 && cellWidth === 2) line += " ";
     }
     lines.push(trims(line));
   }
-  lines.push("  " + style.rule("─".repeat(Math.min(graphWidth, visibleCount * cellWidth))));
+  lines.push(" ".repeat(chartPad) + style.rule("─".repeat(chartWidth)));
 
   // X-axis labels: start / middle / end of the visible window.
-  const axis = new Array(Math.max(0, visibleCount * cellWidth)).fill(" ");
+  const axis = new Array(Math.max(0, chartWidth)).fill(" ");
   const placeLabel = (text: string, startColumn: number): void => {
     if (startColumn < 0) startColumn = 0;
     if (startColumn + text.length > axis.length) startColumn = Math.max(0, axis.length - text.length);
@@ -767,7 +766,7 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
     const endLabel = lastVisible ? formatDayShort(lastVisible.toDay).length : 0;
     if (midCol >= startLabel + 2 && midCol + midLabel.length <= axis.length - endLabel - 2) placeLabel(midLabel, midCol);
   }
-  lines.push("  " + style.muted(trims(axis.join(""))));
+  lines.push(" ".repeat(chartPad) + style.muted(trims(axis.join(""))));
 
   const selectedBucket = buckets[clampIndex];
   const bucketLabel = formatDayRange(selectedBucket.fromDay, selectedBucket.toDay);
@@ -782,52 +781,13 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
     { plain: `${formatCount(bucketTokens)} tokens`, styled: `${style.muted("tokens ")}${style.accent(formatCount(bucketTokens))}` },
   ], width - 1, "  ·  "));
 
-  lines.push("");
-
-  const totalT = totalTokens(totals);
-  lines.push(renderBreakdownLine("Models", periodStats.models, totalT, width, style));
-  lines.push(renderBreakdownLine("Providers", periodStats.providers, totalT, width, style));
-  lines.push(renderBreakdownLine("Projects", periodStats.projects, totalT, width, style));
-
-  lines.push(...buildPeriodNotes(periodStats, width, style));
+  const notes = buildPeriodNotes(periodStats, width, style);
+  if (notes.length > 0) {
+    lines.push("");
+    lines.push(...notes);
+  }
 
   return lines.map((line) => clampAnsi(line, width));
-}
-
-function renderBreakdownLine(
-  label: string,
-  rows: BreakdownRow[],
-  totalTokensValue: number,
-  width: number,
-  style: ChartStyle,
-): string {
-  const prefixPlain = label.padEnd(10);
-  const prefixStyled = style.dim(prefixPlain);
-  if (rows.length === 0 || totalTokensValue <= 0) {
-    return `${prefixStyled}${style.dim("—")}`;
-  }
-  const top = rows.slice(0, 3);
-  const entries: DisplayPart[] = [];
-  for (const row of top) {
-    const name = truncateText(row.label, Math.max(8, Math.min(24, Math.floor(width / 3))));
-    const pct = formatPercent(row.share);
-    entries.push({
-      plain: `${name} ${pct}`,
-      styled: `${style.text(name)} ${style.accent(pct)}`,
-    });
-  }
-  const shownTokens = top.reduce((sum, row) => sum + row.tokens, 0);
-  const remaining = rows.slice(3);
-  if (remaining.length > 0) {
-    const otherShare = totalTokensValue > 0 ? Math.max(0, (totalTokensValue - shownTokens) / totalTokensValue) : 0;
-    entries.push({
-      plain: `other ${formatPercent(otherShare)}`,
-      styled: `${style.text("other")} ${style.accent(formatPercent(otherShare))}`,
-    });
-  }
-  const available = Math.max(0, width - prefixPlain.length);
-  const content = fitParts(entries, available, "  ·  ");
-  return `${prefixStyled}${content}`;
 }
 
 function truncateText(text: string, maxLength: number): string {
