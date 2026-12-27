@@ -1,42 +1,10 @@
 # pi-session-kit
 
-Pi extension for managing session storage:
+Local-first **session analytics and storage management** for Pi.
 
-- Archive old Pi JSONL sessions as maximum-compression `.jsonl.zip` files.
-- Restore archived sessions so they appear in `/resume`.
-- Import Claude and Codex JSONL sessions into Pi format.
-- Inspect session activity with a heatmap and timeline: `/session-stats`.
+Run `/session-stats` to see activity heatmap and timeline for **sessions, prompts, tool calls, and token usage** across all projects.
 
-## Install
-
-```bash
-pi install npm:pi-session-kit
-```
-
-Open the session kit with:
-
-```text
-/session-kit
-```
-
-## Menu
-
-```text
-Session kit
-├── Settings...
-│   ├── Archive sessions automatically: OFF
-│   └── Session age threshold: 7 days
-├── Session stats...
-├── Import sessions...
-├── Restore sessions (N)
-└── Archive old sessions (N)
-```
-
-Automatic archiving is disabled by default. When enabled, it runs in the background at session startup, at most once every 24 hours. The default threshold is 7 days and can be changed from Settings. Sessions newer than the threshold are never archived, including during manual archiving. The active session is always skipped.
-
-Archives remain alongside their source session as `<session>.jsonl.zip`. The source JSONL is removed only after compression succeeds. Existing archives are never overwritten. Restoring sessions makes archives from the current project available to `/resume`. In the TUI, long archive and import operations show progress, and `Esc` cancels them between sessions.
-
-The extension uses Pi's configured agent and session directories, including `--agent-dir`, `--session-dir`, `PI_CODING_AGENT_DIR`, and `PI_CODING_AGENT_SESSION_DIR`.
+Storage managent: compress old sessions to save disk space. Import sessions from other agents, and make them available in Pi stats.
 
 ## Session Stats
 
@@ -50,6 +18,41 @@ Keyboard shortcuts: `Tab` switches between heatmap and timeline, `1` and `2` jum
 Analysis is local and read-only. It reads uncompressed and archived Pi session JSONL files, attributes events to their event dates, and avoids double-counting restored copies, duplicate imports, and copied fork history. Copied fork history is reported separately rather than mixed into recorded totals.
 
 When a session is archived, compact versioned statistics are written next to the archive as `<session>.jsonl.zip.meta.json`. Older archives are analyzed lazily and get metadata on first scan. Uncompressed session statistics use a disposable cache in `<agent dir>/session-kit-stats-cache.json`, invalidated by file modification time and size. No database, daemon, network request, or LLM call is used.
+
+## Install
+
+```bash
+pi install npm:pi-session-kit
+```
+
+Open the session kit menu with:
+
+```text
+/session-kit
+```
+
+## Session management
+
+```text
+Session kit
+├── Settings...
+│   ├── Archive sessions automatically: OFF
+│   └── Session age threshold: 7 days
+├── Session stats...
+├── Import sessions...
+├── Restore sessions (N)
+└── Archive old sessions (N)
+```
+
+- Archive old Pi JSONL sessions as maximum-compression `.jsonl.zip` files.
+- Restore archived sessions so they appear in `/resume`.
+- Import Claude and Codex JSONL sessions into Pi format.
+
+Automatic archiving is disabled by default. When enabled, it runs in the background at session startup, at most once every 24 hours. The default threshold is 7 days and can be changed from Settings. Sessions newer than the threshold are never archived, including during manual archiving. The active session is always skipped.
+
+Archives remain alongside their source session as `<session>.jsonl.zip`. The source JSONL is removed only after compression succeeds. Existing archives are never overwritten. Restoring sessions makes archives from the current project available to `/resume`. In the TUI, long archive and import operations show progress, and `Esc` cancels them between sessions.
+
+The extension uses Pi's configured agent and session directories, including `--agent-dir`, `--session-dir`, `PI_CODING_AGENT_DIR`, and `PI_CODING_AGENT_SESSION_DIR`.
 
 ## Supported sources
 
