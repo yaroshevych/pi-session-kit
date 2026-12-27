@@ -64,7 +64,7 @@ export type HeatmapBodyOptions = {
 
 export type TimelineBodyOptions = {
   today: string;
-  rangeDays: 7 | 30 | 90;
+  rangeDays: 7 | 30 | 90 | 365;
   metric: TimelineMetric;
   focusedMetric?: HeatmapMetric | null;
   buckets: TimelineBucket[];
@@ -100,8 +100,8 @@ export function nextTimelineMetric(metric: TimelineMetric): TimelineMetric {
   return TIMELINE_METRICS[(TIMELINE_METRICS.indexOf(metric) + 1) % TIMELINE_METRICS.length];
 }
 
-export function nextTimelineRange(range: 7 | 30 | 90): 7 | 30 | 90 {
-  return range === 7 ? 30 : range === 30 ? 90 : 7;
+export function nextTimelineRange(range: 7 | 30 | 90 | 365): 7 | 30 | 90 | 365 {
+  return range === 7 ? 30 : range === 30 ? 90 : range === 90 ? 365 : 7;
 }
 
 export function nextHeatmapRange(range: HeatmapRange): HeatmapRange {
@@ -706,7 +706,8 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
   lines.push("");
 
   const startDay = addDays(today, -(rangeDays - 1));
-  const rangeText = `${rangeDays}d · ${formatDayRange(startDay, today)}`;
+  const rangeLabel = rangeDays === 365 ? "1y" : `${rangeDays}d`;
+  const rangeText = `${rangeLabel} · ${formatDayRange(startDay, today)}`;
   lines.push(renderRangeLine(rangeText, width, style));
   lines.push("");
 

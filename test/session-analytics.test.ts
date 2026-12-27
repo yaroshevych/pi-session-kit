@@ -453,6 +453,7 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(bucketDaysForRange(7), 1);
     assert.equal(bucketDaysForRange(30), 1);
     assert.equal(bucketDaysForRange(90), 3);
+    assert.equal(bucketDaysForRange(365), 7);
     assert.deepEqual(daysInRange("2026-12-30", "2027-01-02"), ["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
   });
 

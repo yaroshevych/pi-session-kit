@@ -94,7 +94,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let heatmapMetric: HeatmapMetric = "tokens";
   let heatmapRange: HeatmapRange = 365;
   let timelineMetric: TimelineMetric = "tokens";
-  let timelineRange: 7 | 30 | 90 = 30;
+  let timelineRange: 7 | 30 | 90 | 365 = 30;
   let timelineSelectedIndex = 29;
 
   const periodCache = new Map<string, PeriodStats>();
@@ -140,7 +140,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
     return buckets;
   }
 
-  function bucketCount(range: 7 | 30 | 90): number {
+  function bucketCount(range: 7 | 30 | 90 | 365): number {
     return Math.ceil(range / bucketDaysForRange(range));
   }
 

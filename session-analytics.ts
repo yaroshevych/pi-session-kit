@@ -1066,8 +1066,8 @@ export function aggregatePeriod(
   };
 }
 
-export function bucketDaysForRange(rangeDays: 7 | 30 | 90): number {
-  return rangeDays === 90 ? 3 : 1;
+export function bucketDaysForRange(rangeDays: 7 | 30 | 90 | 365): number {
+  return rangeDays === 365 ? 7 : rangeDays === 90 ? 3 : 1;
 }
 
 export function buildTimelineBuckets(

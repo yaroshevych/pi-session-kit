@@ -172,7 +172,7 @@ function periodStats(fromDay: string, toDay: string, overrides: Partial<PeriodSt
   };
 }
 
-function makeBuckets(today: string, range: 7 | 30 | 90, values: number[]): TimelineBucket[] {
+function makeBuckets(today: string, range: 7 | 30 | 90 | 365, values: number[]): TimelineBucket[] {
   const bucketDays = bucketDaysForRange(range);
   const start = addDays(today, -(range - 1));
   const buckets: TimelineBucket[] = [];
@@ -509,7 +509,7 @@ describe("session stats rendering", () => {
     assert.ok(!text.includes("Projects"));
     assert.ok(!text.includes("claude-sonnet"));
 
-    // 7-day and 90-day buckets render with their labels.
+    // 7-day, 90-day, and 1-year buckets render with their labels.
     const weekBuckets = makeBuckets(today, 7, [1, 2, 3, 4, 5, 6, 7]);
     const week = renderTimelineBody({
       today,
@@ -542,6 +542,23 @@ describe("session stats rendering", () => {
     assertFits(quarter, 100);
     assert.ok(quarter.join("\n").includes(`90d · ${formatDayRange(addDays(today, -89), today)}`));
     assert.ok(quarter.join("\n").includes(formatDayRange(quarterBuckets[0].fromDay, quarterBuckets[0].toDay)));
+
+    const yearBuckets = makeBuckets(today, 365, [1, 2, 0, 4, 3, 5, 2]);
+    assert.equal(yearBuckets.length, 53);
+    const year = renderTimelineBody({
+      today,
+      rangeDays: 365,
+      metric: "tokens",
+      buckets: yearBuckets,
+      selectedIndex: yearBuckets.length - 1,
+      periodStats: periodStats(addDays(today, -364), today, { totals: totalsFixture }),
+      selectedStats: periodStats(today, today, { totals: selectedTotals }),
+      width: 80,
+      style: plainStyle(),
+    });
+    assertFits(year, 80);
+    assert.ok(year.join("\n").includes(`1y · ${formatDayRange(addDays(today, -364), today)}`));
+    assert.ok(year.join("\n").includes("r range"));
   });
 
   it("does not show cost estimates or fabricate usage when values are unavailable", () => {
@@ -659,7 +676,8 @@ describe("session stats rendering", () => {
     assert.equal(nextHeatmapRange(90), 365);
     assert.equal(nextHeatmapRange(365), 30);
     assert.equal(nextTimelineMetric("cost"), "tokens");
-    assert.equal(nextTimelineRange(90), 7);
+    assert.equal(nextTimelineRange(90), 365);
+    assert.equal(nextTimelineRange(365), 7);
     assert.equal(timelineMetricValue(dayMetrics({ cacheReadTokens: 5, cacheWriteTokens: 2 }), "cacheTokens"), 7);
   });
 
