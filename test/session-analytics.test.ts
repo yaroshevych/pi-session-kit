@@ -358,6 +358,33 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(formatCost(0, 0, 0), "—");
   });
 
+  it("counts imported token usage when it contains real recorded values", async () => {
+    const day = localMs(2026, 6, 10, 10, 0);
+    const dayKey = localDateKey(day);
+    const imported = importedAssistantEntry(day);
+    imported.message = {
+      ...(imported.message as Record<string, unknown>),
+      usage: usage(80, 10, { cacheRead: 20 }),
+    };
+    const content = jsonl(header("s-imported-tokens", "/work/imported", day), [
+      userEntry(day),
+      imported,
+    ]);
+    const file = await sandbox.writePiSession({ cwd: "/work/imported", name: "imported-tokens.jsonl", content });
+    const analytics = await extractSessionAnalyticsFile(file);
+    assert.equal(analytics.imported, true);
+    assert.equal(analytics.days[dayKey].inputTokens, 80);
+    assert.equal(analytics.days[dayKey].outputTokens, 10);
+    assert.equal(analytics.days[dayKey].cacheReadTokens, 20);
+    assert.equal(analytics.days[dayKey].usageRecords, 1);
+    assert.equal(analytics.days[dayKey].missingUsage, 0);
+    const stats = aggregatePeriod([scanned(analytics, file)], { fromDay: dayKey, toDay: dayKey });
+    assert.equal(stats.totals.sessions, 1);
+    assert.equal(stats.totals.usageRecords, 1);
+    assert.equal(stats.importedSessions, 1);
+    assert.equal(totalTokens(stats.totals), 110);
+  });
+
   it("excludes copied fork history from recorded totals and reports it separately", async () => {
     const day1 = localMs(2026, 6, 10, 10, 0);
     const day2 = localMs(2026, 6, 12, 10, 0);
@@ -519,7 +546,7 @@ describe("session analytics extraction and aggregation", () => {
     assert.equal(await sandbox.exists(zip), true);
     const metadataPath = archiveMetadataPath(zip);
     const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-    assert.equal(metadata.statsVersion, 2);
+    assert.equal(metadata.statsVersion, 3);
     assert.equal(metadata.analytics.sessionId, "s-restored");
     assert.equal(metadata.analytics.days[day].inputTokens, 100);
 

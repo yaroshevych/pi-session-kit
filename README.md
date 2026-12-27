@@ -57,7 +57,7 @@ When a session is archived, compact versioned statistics are written next to the
 - Codex: `~/.codex/sessions/**/*.jsonl`
 - Pi: `<agent dir>/sessions/**/*.jsonl`
 
-Imports are best-effort and preserve user/assistant text, timestamps, working directory, and source modification time. Tool events and provider-specific metadata are not fully represented. When a source session has no working directory, the import uses the Claude project folder name or skips the file with a warning. Imported filenames include a short hash of the source path to avoid collisions. Importing the same source again keeps the existing imported session and refreshes its modification time from the source.
+Imports are best-effort and preserve user/assistant text, timestamps, working directory, and source modification time. Codex token counts are preserved as imported assistant usage without double-counting cached input tokens. Tool events and provider-specific metadata are not fully represented. When a source session has no working directory, the import uses the Claude project folder name or skips the file with a warning. Imported filenames include a short hash of the source path to avoid collisions. Importing the same source again refreshes its modification time, and legacy imports are upgraded with preserved token usage when the source has it.
 
 ## Requirements
 

@@ -160,6 +160,79 @@ describe("session-core with a synthetic home", () => {
     ]);
   });
 
+  it("imports Codex token usage and refreshes existing legacy imports", async () => {
+    const cwd = "/work/codex-usage";
+    const mtime = daysAgo(2);
+    const started = "2026-01-01T00:00:00.000Z";
+    const replied = "2026-01-01T00:00:10.000Z";
+    const baseLines = [
+      { type: "session_meta", payload: { cwd } },
+      { type: "response_item", timestamp: started, payload: { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] } },
+      { type: "response_item", timestamp: replied, payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "hi" }] } },
+    ];
+    const source = await sandbox.writeCodexSession({ cwd, name: "usage.jsonl", mtime, lines: baseLines });
+    const destination = await convertExternalSession(source, "codex", sandbox.paths);
+    assert.ok(destination);
+    let entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(entries[2].message.usage.totalTokens, 0);
+
+    const tokenLines = [
+      { type: "event_msg", timestamp: "2026-01-01T00:00:09.000Z", payload: { type: "token_count", info: null } },
+      {
+        type: "event_msg",
+        timestamp: "2026-01-01T00:00:09.500Z",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10, total_tokens: 110 },
+            last_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10, total_tokens: 110 },
+          },
+        },
+      },
+      {
+        type: "event_msg",
+        timestamp: "2026-01-01T00:00:09.600Z",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10, total_tokens: 110 },
+            last_token_usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 10, total_tokens: 110 },
+          },
+        },
+      },
+      {
+        type: "event_msg",
+        timestamp: "2026-01-01T00:00:09.800Z",
+        payload: {
+          type: "token_count",
+          info: {
+            total_token_usage: { input_tokens: 150, cached_input_tokens: 30, output_tokens: 15, total_tokens: 165 },
+            last_token_usage: { input_tokens: 50, cached_input_tokens: 10, output_tokens: 5, total_tokens: 55 },
+          },
+        },
+      },
+    ];
+    await sandbox.writeCodexSession({
+      cwd,
+      name: "usage.jsonl",
+      mtime,
+      lines: [
+        baseLines[0],
+        baseLines[1],
+        ...tokenLines,
+        baseLines[2],
+      ],
+    });
+    assert.equal(await convertExternalSession(source, "codex", sandbox.paths), undefined);
+    entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    const usage = entries[2].message.usage;
+    assert.equal(usage.input, 120);
+    assert.equal(usage.output, 15);
+    assert.equal(usage.cacheRead, 30);
+    assert.equal(usage.cacheWrite, 0);
+    assert.equal(usage.totalTokens, 165);
+  });
+
   it("skips external sessions with no messages", async () => {
     const source = await sandbox.writeClaudeSession({ cwd: "/work/empty", name: "empty.jsonl", lines: [] });
     assert.equal(await convertExternalSession(source, "claude", sandbox.paths), undefined);

@@ -4,7 +4,7 @@ import { createReadStream, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { SessionKitPaths } from "./session-core.ts";
 
-export const STATS_VERSION = 2;
+export const STATS_VERSION = 3;
 export const IMPORTED_MARKER = "imported";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -475,7 +475,13 @@ function parseSessionLines(
             }
           }
         }
-        if (imported) return;
+        if (imported) {
+          const parsed = parseUsage(message.usage);
+          if (parsed && parsed.input + parsed.output + parsed.cacheRead + parsed.cacheWrite > 0) {
+            addUsage(day, historical, message.usage, "", "");
+          }
+          return;
+        }
         if (!addUsage(day, historical, message.usage, provider, model)) {
           if (historical) {
             getHistorical(day).missingUsage += 1;

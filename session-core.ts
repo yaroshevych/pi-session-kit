@@ -174,14 +174,44 @@ export function entryId(source: string, index: number): string {
   return createHash("sha1").update(`${source}:${index}`).digest("hex").slice(0, 8);
 }
 
-export function piSessionJsonl(source: string, cwd: string, timestamp: string, messages: Array<{ role: "user" | "assistant"; text: string; timestamp: string }>): string {
+export type ImportedMessageUsage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+export function piSessionJsonl(
+  source: string,
+  cwd: string,
+  timestamp: string,
+  messages: Array<{ role: "user" | "assistant"; text: string; timestamp: string; usage?: ImportedMessageUsage }>,
+): string {
   const sessionId = createHash("sha1").update(source).digest("hex").slice(0, 32);
   const header = { type: "session", version: 3, id: sessionId, timestamp, cwd };
   let parentId: string | null = null;
   const entries = messages.map((message, index) => {
     const id = entryId(source, index);
+    const usage = message.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const totalTokens = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
     const value = message.role === "assistant"
-      ? { role: "assistant", content: [{ type: "text", text: message.text }], api: "imported", provider: "imported", model: "imported", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.parse(message.timestamp) || Date.now() }
+      ? {
+          role: "assistant",
+          content: [{ type: "text", text: message.text }],
+          api: "imported",
+          provider: "imported",
+          model: "imported",
+          usage: {
+            input: usage.input,
+            output: usage.output,
+            cacheRead: usage.cacheRead,
+            cacheWrite: usage.cacheWrite,
+            totalTokens,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: Date.parse(message.timestamp) || Date.now(),
+        }
       : { role: "user", content: message.text, timestamp: Date.parse(message.timestamp) || Date.now() };
     const entry = { type: "message", id, parentId, timestamp: message.timestamp, message: value };
     parentId = id;
@@ -205,9 +235,25 @@ export async function convertExternalSession(
 ): Promise<string | undefined> {
   const raw = await fs.readFile(file, "utf8");
   const sourceStat = await fs.stat(file);
-  const messages: Array<{ role: "user" | "assistant"; text: string; timestamp: string }> = [];
+  const messages: Array<{ role: "user" | "assistant"; text: string; timestamp: string; usage?: ImportedMessageUsage }> = [];
   let cwd: string | undefined;
   let firstTimestamp = new Date(sourceStat.mtimeMs).toISOString();
+  let pendingCodexUsage: ImportedMessageUsage | undefined;
+  let lastCodexTotal: { input: number; cached: number; output: number } | undefined;
+  const finiteNonNegative = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  const addCodexUsage = (usage: ImportedMessageUsage): void => {
+    if (!pendingCodexUsage) {
+      pendingCodexUsage = usage;
+      return;
+    }
+    pendingCodexUsage = {
+      input: pendingCodexUsage.input + usage.input,
+      output: pendingCodexUsage.output + usage.output,
+      cacheRead: pendingCodexUsage.cacheRead + usage.cacheRead,
+      cacheWrite: pendingCodexUsage.cacheWrite + usage.cacheWrite,
+    };
+  };
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     try {
@@ -224,13 +270,60 @@ export async function convertExternalSession(
           cwd = item.payload.cwd;
           continue;
         }
+        if (item.type === "event_msg" && item.payload?.type === "token_count") {
+          const totals = item.payload.info?.total_token_usage;
+          if (totals && typeof totals === "object") {
+            const input = finiteNonNegative(totals.input_tokens) ?? 0;
+            const cached = Math.min(finiteNonNegative(totals.cached_input_tokens) ?? 0, input);
+            const output = finiteNonNegative(totals.output_tokens) ?? 0;
+            const previous = lastCodexTotal
+              && input >= lastCodexTotal.input
+              && cached >= lastCodexTotal.cached
+              && output >= lastCodexTotal.output
+              ? lastCodexTotal
+              : { input: 0, cached: 0, output: 0 };
+            const deltaInput = input - previous.input;
+            const deltaCached = cached - previous.cached;
+            const deltaOutput = output - previous.output;
+            lastCodexTotal = { input, cached, output };
+            const cacheRead = Math.min(deltaCached, deltaInput);
+            const uncachedInput = deltaInput - cacheRead;
+            if (uncachedInput > 0 || deltaOutput > 0 || cacheRead > 0) {
+              addCodexUsage({
+                input: uncachedInput,
+                output: deltaOutput,
+                cacheRead,
+                cacheWrite: 0,
+              });
+            }
+          }
+          continue;
+        }
         const payload = item.type === "response_item" ? item.payload : undefined;
         if (payload?.type !== "message" || (payload.role !== "user" && payload.role !== "assistant")) continue;
         const text = textFromContent(payload.content);
-        if (text.trim()) messages.push({ role: payload.role, text, timestamp });
+        if (!text.trim()) continue;
+        if (payload.role === "assistant" && pendingCodexUsage) {
+          messages.push({ role: payload.role, text, timestamp, usage: pendingCodexUsage });
+          pendingCodexUsage = undefined;
+        } else {
+          messages.push({ role: payload.role, text, timestamp });
+        }
       }
     } catch {
       // Ignore malformed or partially-written lines.
+    }
+  }
+  if (pendingCodexUsage) {
+    const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+    if (lastAssistant) {
+      const existing = lastAssistant.usage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      lastAssistant.usage = {
+        input: existing.input + pendingCodexUsage.input,
+        output: existing.output + pendingCodexUsage.output,
+        cacheRead: existing.cacheRead + pendingCodexUsage.cacheRead,
+        cacheWrite: existing.cacheWrite + pendingCodexUsage.cacheWrite,
+      };
     }
   }
   if (messages.length === 0) return undefined;
@@ -246,9 +339,17 @@ export async function convertExternalSession(
   const sourceHash = createHash("sha1").update(resolve(file)).digest("hex").slice(0, 8);
   const destination = join(destinationDir, `${sourceType}-${stem}-${sourceHash}.jsonl`);
   const legacyDestination = join(destinationDir, `${sourceType}-${base.endsWith(".jsonl") ? base : `${base}.jsonl`}`);
+  const body = piSessionJsonl(file, cwd, firstTimestamp, messages);
+  const legacyBody = messages.some((message) => message.usage)
+    ? piSessionJsonl(file, cwd, firstTimestamp, messages.map(({ usage: _usage, ...message }) => message))
+    : body;
   for (const existing of [destination, legacyDestination]) {
     try {
       await fs.access(existing);
+      const existingBody = await fs.readFile(existing, "utf8").catch(() => undefined);
+      if (existingBody !== undefined && existingBody === legacyBody && body !== existingBody) {
+        await fs.writeFile(existing, body, { mode: 0o600 });
+      }
       // Existing imports may predate timestamp preservation; refresh their mtime.
       await fs.utimes(existing, sourceStat.atime, sourceStat.mtime);
       return undefined;
@@ -256,7 +357,7 @@ export async function convertExternalSession(
       // This candidate does not exist.
     }
   }
-  await fs.writeFile(destination, piSessionJsonl(file, cwd, firstTimestamp, messages), { mode: 0o600 });
+  await fs.writeFile(destination, body, { mode: 0o600 });
   // Preserve source modification time so imported sessions remain archiveable.
   await fs.utimes(destination, sourceStat.atime, sourceStat.mtime);
   return destination;
