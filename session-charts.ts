@@ -39,7 +39,9 @@ export type HeatmapGrid = {
   endDay: string;
   rangeStartDay: string;
   rangeEndDay: string;
-  cellWidth: 1 | 2;
+  cellWidth: 1 | 2 | 3 | 4;
+  blockWidth: 1 | 2 | 3;
+  cellGap: 0 | 1;
   groupWeeks: number;
 };
 
@@ -220,14 +222,35 @@ export function heatmapGrid(today: string, width: number, rangeDays: HeatmapRang
   for (let cursor = startDay; cursor <= endDay; cursor = addDays(cursor, 7)) weeks += 1;
   weeks = Math.max(1, weeks);
   const available = Math.max(1, width - 3);
-  const cellWidth: 1 | 2 = weeks * 2 <= available ? 2 : 1;
+  const attempts: Array<[1 | 2 | 3, 0 | 1]> = rangeDays <= 30
+    ? [[3, 1], [2, 1], [1, 1], [1, 0]]
+    : rangeDays <= 90
+      ? [[2, 1], [1, 1], [1, 0]]
+      : [[1, 1], [1, 0]];
+  const [blockWidth, cellGap] = attempts.find(([bw, gap]) => weeks * bw + Math.max(0, weeks - 1) * gap <= available)
+    ?? attempts[attempts.length - 1];
+  const cellWidth = (blockWidth + cellGap) as 1 | 2 | 3 | 4;
+  const gridContentWidth = (columnCount: number): number =>
+    columnCount * blockWidth + Math.max(0, columnCount - 1) * cellGap;
   let groupWeeks = 1;
   let columns = weeks;
-  if (weeks * cellWidth > available) {
-    groupWeeks = Math.ceil(weeks / available);
+  if (gridContentWidth(weeks) > available) {
+    const maxColumns = Math.max(1, Math.floor((available + cellGap) / cellWidth));
+    groupWeeks = Math.ceil(weeks / maxColumns);
     columns = Math.ceil(weeks / groupWeeks);
   }
-  return { weeks, columns, startDay, endDay, rangeStartDay, rangeEndDay, cellWidth, groupWeeks };
+  return {
+    weeks,
+    columns,
+    startDay,
+    endDay,
+    rangeStartDay,
+    rangeEndDay,
+    cellWidth,
+    blockWidth,
+    cellGap,
+    groupWeeks,
+  };
 }
 
 function fitParts(parts: DisplayPart[], maxWidth: number, separator = "  ·  "): string {
@@ -614,7 +637,7 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     }
   }
 
-  const contentWidth = 3 + grid.columns * grid.cellWidth - (grid.cellWidth === 2 && grid.columns > 0 ? 1 : 0);
+  const contentWidth = 3 + grid.columns * grid.blockWidth + Math.max(0, grid.columns - 1) * grid.cellGap;
   const gridPad = Math.max(0, Math.floor((width - contentWidth) / 2));
 
   const monthChars = new Array(contentWidth).fill(" ");
@@ -647,15 +670,19 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
     const label = rowLabels[row] ?? "";
     let styledLine = label ? `${style.muted(label)} ` : "   ";
     for (let column = 0; column < grid.columns; column++) {
-      let chunk = " ";
+      let chunk = " ".repeat(grid.blockWidth);
       if (cellHas[row][column]) {
         const value = cellValues[row][column];
         const level = value <= 0 || maxValue <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((value / maxValue) * 4)));
-        const char = level === 0 ? "·" : "■";
-        chunk = heatCellStyle(level, char, style);
+        if (level === 0) {
+          const padLeft = Math.floor((grid.blockWidth - 1) / 2);
+          chunk = `${" ".repeat(padLeft)}${heatCellStyle(0, "·", style)}${" ".repeat(grid.blockWidth - 1 - padLeft)}`;
+        } else {
+          chunk = heatCellStyle(level, "■".repeat(grid.blockWidth), style);
+        }
       }
       styledLine += chunk;
-      if (grid.cellWidth === 2 && column < grid.columns - 1) styledLine += " ";
+      if (column < grid.columns - 1) styledLine += " ".repeat(grid.cellGap);
     }
     lines.push(" ".repeat(gridPad) + trims(styledLine));
   }

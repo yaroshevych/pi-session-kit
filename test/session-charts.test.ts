@@ -329,14 +329,49 @@ describe("session stats rendering", () => {
     const gYearMedium = heatmapGrid(today, 80, 365);
     const gYearNarrow = heatmapGrid(today, 40, 365);
     assert.ok(g30.columns >= 4 && g30.columns <= 6);
+    assert.equal(g30.blockWidth, 3);
+    assert.equal(g30.cellGap, 1);
+    assert.equal(g30.cellWidth, 4);
     assert.ok(g90.columns >= 13 && g90.columns <= 14);
+    assert.equal(g90.blockWidth, 2);
+    assert.equal(g90.cellGap, 1);
+    assert.equal(g90.cellWidth, 3);
     assert.ok(gYearWide.weeks >= 52 && gYearWide.weeks <= 54);
+    assert.equal(gYearWide.blockWidth, 1);
+    assert.equal(gYearWide.cellGap, 1);
     assert.equal(gYearWide.cellWidth, 2);
     assert.equal(gYearMedium.cellWidth, 1);
     assert.ok(3 + gYearWide.columns * gYearWide.cellWidth <= 120);
     assert.ok(3 + gYearMedium.columns * gYearMedium.cellWidth <= 80);
     assert.ok(gYearNarrow.groupWeeks > 1);
     assert.ok(3 + gYearNarrow.columns * gYearNarrow.cellWidth <= 40);
+    assert.equal(heatmapGrid(today, 16, 30).blockWidth, 1);
+    assert.equal(heatmapGrid(today, 16, 30).cellWidth, 2);
+    assert.equal(heatmapGrid(today, 40, 90).blockWidth, 1);
+    assert.equal(heatmapGrid(today, 40, 90).cellWidth, 2);
+    assert.equal(heatmapGrid(today, 24, 90).blockWidth, 1);
+    assert.equal(heatmapGrid(today, 24, 90).cellWidth, 1);
+
+    const heat30 = renderHeatmapBody({
+      today,
+      rangeDays: 30,
+      days,
+      metric: "prompts",
+      periodStats: heatPeriod,
+      width: 80,
+      style: plainStyle(),
+    });
+    assert.ok(heat30.join("\n").includes("■■■"));
+    const heat90 = renderHeatmapBody({
+      today,
+      rangeDays: 90,
+      days,
+      metric: "prompts",
+      periodStats: heatPeriod,
+      width: 80,
+      style: plainStyle(),
+    });
+    assert.ok(heat90.join("\n").includes("■■"));
 
     for (const width of [16, 24, 40, 60, 80]) {
       for (const rangeDays of [30, 90, 365] as const) {
