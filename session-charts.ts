@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   addDays,
   dayOfWeek,
@@ -11,12 +12,34 @@ import {
   type TimelineMetric,
 } from "./session-analytics.ts";
 
+const packageInfo = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as {
+      version?: unknown;
+      repository?: unknown;
+    };
+    const version = typeof pkg.version === "string" && pkg.version.length > 0 ? pkg.version : "0.0.0";
+    let repositoryUrl = "https://github.com/yaroshevych/pi-session-kit";
+    if (typeof pkg.repository === "string") {
+      repositoryUrl = pkg.repository;
+    } else if (pkg.repository && typeof pkg.repository === "object" && "url" in pkg.repository) {
+      const url = (pkg.repository as { url?: unknown }).url;
+      if (typeof url === "string" && url.length > 0) repositoryUrl = url;
+    }
+    repositoryUrl = repositoryUrl.replace(/^git\+/, "").replace(/\.git$/, "");
+    return { version, repositoryUrl };
+  } catch {
+    return { version: "0.0.0", repositoryUrl: "https://github.com/yaroshevych/pi-session-kit" };
+  }
+})();
+
 export type ChartStyle = {
   accent(text: string): string;
   text(text: string): string;
   muted(text: string): string;
   dim(text: string): string;
   bold(text: string): string;
+  underline(text: string): string;
   warning(text: string): string;
   error(text: string): string;
   inverse(text: string): string;
@@ -498,8 +521,8 @@ function renderRangeLine(rangeText: string, width: number, style: ChartStyle): s
 export function renderStatsChrome(options: StatsChromeOptions): string[] {
   const { activeTab, width, style } = options;
   const title: DisplayPart = {
-    plain: "Session-kit stats",
-    styled: style.bold(style.accent("Session-kit stats")),
+    plain: "Session Stats",
+    styled: style.bold(style.accent("Session Stats")),
   };
   const closeHint: DisplayPart = {
     plain: "esc close",
@@ -522,7 +545,16 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
 
 export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle }): string[] {
   const { width, style } = options;
-  return ["", style.rule("─".repeat(Math.max(1, width)))];
+  const prefix = `pi-session-kit ${packageInfo.version} (`;
+  const suffix = ")";
+  const versionText = `${prefix}github.com${suffix}`;
+  const versionStyled = `${style.dim(prefix)}${style.underline(style.dim("github.com"))}${style.dim(suffix)}`;
+  const versionLink = `\x1b]8;;${packageInfo.repositoryUrl}\x1b\\${versionStyled}\x1b]8;;\x1b\\`;
+  return [
+    "",
+    style.rule("─".repeat(Math.max(1, width))),
+    centerStyled(versionText, versionLink, width),
+  ];
 }
 
 export function alignBodyHeights(
@@ -787,7 +819,7 @@ export function renderLoadingPanel(options: {
   const bar = `${style.accent("█".repeat(filled))}${style.dim("░".repeat(barWidth - filled))}`;
   const label = total > 0 ? `${prefix}${bar}${suffix}` : prefix;
   return [
-    style.bold(style.accent("Session-kit stats")),
+    style.bold(style.accent("Session Stats")),
     "",
     label,
     "",
@@ -798,7 +830,7 @@ export function renderLoadingPanel(options: {
 export function renderErrorPanel(options: { width: number; style: ChartStyle; message: string }): string[] {
   const { width, style, message } = options;
   return [
-    style.bold(style.accent("Session-kit stats")),
+    style.bold(style.accent("Session Stats")),
     "",
     style.error("Could not load session analytics"),
     style.error(truncateText(message, Math.max(1, width))),

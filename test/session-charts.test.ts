@@ -39,7 +39,7 @@ import type {
   TimelineBucket,
 } from "../session-analytics.ts";
 
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)/g;
 
 function stripAnsi(text: string): string {
   return text.replace(ANSI, "");
@@ -53,6 +53,7 @@ function plainStyle(): ChartStyle {
     muted: id,
     dim: id,
     bold: id,
+    underline: id,
     warning: id,
     error: id,
     inverse: id,
@@ -73,6 +74,7 @@ function mockStyle(variant: "dark" | "light", calls?: { heat: number[]; tabs: bo
     muted: wrap(90),
     dim: wrap(240),
     bold: (text) => `\x1b[1m${text}\x1b[0m`,
+    underline: (text) => `\x1b[4m${text}\x1b[24m`,
     warning: wrap(33),
     error: wrap(31),
     inverse: (text) => `\x1b[7m${text}\x1b[0m`,
@@ -699,11 +701,11 @@ describe("session stats rendering", () => {
     for (const width of [40, 80, 120]) {
       const chrome = renderStatsChrome({ activeTab: "heatmap", width, style: mockStyle("dark") });
       assertFits(chrome, width);
-      assert.ok(stripAnsi(chrome.join(" ")).includes("Session-kit stats"));
+      assert.ok(stripAnsi(chrome.join(" ")).includes("Session Stats"));
       assert.ok(stripAnsi(chrome.join(" ")).includes("1 Heatmap"));
       assert.ok(!stripAnsi(chrome.join(" ")).includes("All projects"));
       assert.ok(stripAnsi(chrome[0]).startsWith("───"));
-      assert.ok(stripAnsi(chrome[1]).startsWith("Session-kit stats"));
+      assert.ok(stripAnsi(chrome[1]).startsWith("Session Stats"));
       assert.ok(stripAnsi(chrome[1]).endsWith("esc close"));
       assert.equal(stripAnsi(chrome[2]), "─".repeat(width));
       const tabsLine = stripAnsi(chrome[3]);
@@ -716,24 +718,29 @@ describe("session stats rendering", () => {
       assert.equal(chrome.length, 4);
       const mainFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle() });
       assertFits(mainFooter, width);
-      assert.equal(mainFooter.length, 2);
+      assert.equal(mainFooter.length, 3);
       assert.equal(mainFooter[0], "");
       assert.ok(!mainFooter.join(" ").includes("tabs"));
       assert.ok(!mainFooter.join(" ").includes("enter"));
-      assert.ok(mainFooter[mainFooter.length - 1].startsWith("───"));
+      assert.ok(mainFooter[1].startsWith("───"));
+      assert.match(stripAnsi(mainFooter[2]), /^ +pi-session-kit \d+\.\d+\.\d+ \(github\.com\)$/);
+      assert.ok(mainFooter[2].includes("\x1b]8;;https://github.com/yaroshevych/pi-session-kit\x1b\\"));
+      assert.equal(stripAnsi(mainFooter[2]).indexOf("pi-session-kit"), Math.floor((width - stripAnsi(mainFooter[2]).trim().length) / 2));
       const heatmapFooter = renderStatsFooter({ activeTab: "heatmap", width, style: plainStyle() });
       assertFits(heatmapFooter, width);
-      assert.equal(heatmapFooter.length, 2);
+      assert.equal(heatmapFooter.length, 3);
       assert.equal(heatmapFooter[0], "");
       assert.ok(heatmapFooter[1].startsWith("───"));
       assert.ok(!heatmapFooter.join(" ").includes("metric"));
       assert.ok(!heatmapFooter.join(" ").includes("esc"));
+      assert.match(stripAnsi(heatmapFooter[2]), /^ +pi-session-kit \d+\.\d+\.\d+ \(github\.com\)$/);
       const timelineFooter = renderStatsFooter({ activeTab: "timeline", width, style: plainStyle() });
       assertFits(timelineFooter, width);
-      assert.equal(timelineFooter.length, 2);
+      assert.equal(timelineFooter.length, 3);
       assert.equal(timelineFooter[0], "");
       assert.ok(!timelineFooter.join(" ").includes("bucket"));
       assert.ok(!timelineFooter.join(" ").includes("esc"));
+      assert.match(stripAnsi(timelineFooter[2]), /^ +pi-session-kit \d+\.\d+\.\d+ \(github\.com\)$/);
       const loading = renderLoadingPanel({ width, style: mockStyle("light"), completed: 3, total: 10 });
       assertFits(loading, width);
       assert.ok(stripAnsi(loading.join("\n")).includes("3/10"));

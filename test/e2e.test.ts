@@ -60,7 +60,7 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
     ]);
 
     pi.respond(menu.id, { value: "Session stats..." });
-    const statsNotification = await pi.waitForNotification((message) => message.startsWith("Session-kit stats (30d, all projects):"));
+    const statsNotification = await pi.waitForNotification((message) => message.startsWith("Session Stats (30d, all projects):"));
     assert.equal(statsNotification.notifyType, "info");
     const menuAgain = await pi.waitForSelect("Session kit");
     pi.respond(menuAgain.id, { cancelled: true });
@@ -186,7 +186,7 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
 
     const promptResponse = pi.prompt("/session-stats");
     const notification = await pi.waitForNotification(
-      (message) => message.startsWith("Session-kit stats (30d, all projects):"),
+      (message) => message.startsWith("Session Stats (30d, all projects):"),
       15000,
     );
     assert.equal(notification.notifyType, "info");

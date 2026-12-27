@@ -77,6 +77,7 @@ function styleForTheme(theme: Theme): ChartStyle {
     muted: (text) => theme.fg("muted", text),
     dim: (text) => theme.fg("dim", text),
     bold: (text) => theme.bold(text),
+    underline: (text) => theme.style(text, { underline: true }),
     warning: (text) => theme.fg("warning", text),
     error: (text) => theme.fg("error", text),
     inverse: (text) => theme.inverse(text),

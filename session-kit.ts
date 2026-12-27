@@ -259,7 +259,7 @@ export default function sessionKitExtension(pi: ExtensionAPI) {
       `${formatCompact(totalTokens(totals))} tokens`,
       `${formatCompact(totals.toolCalls)} tools`,
     ];
-    let message = `Session-kit stats (30d, all projects): ${parts.join(" · ")}`;
+    let message = `Session Stats (30d, all projects): ${parts.join(" · ")}`;
     const historicalTokens = totalTokens(stats.historical);
     if (historicalTokens > 0 || stats.historical.prompts > 0) {
       message += ` · historical copies excluded: ${formatCompact(historicalTokens)} tokens`;
