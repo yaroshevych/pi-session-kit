@@ -1,6 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
   mixColors,
+  rgbColor,
   matchesKey,
   truncateToWidth,
   type Component,
@@ -53,13 +54,23 @@ export type SessionStatsComponentOptions = {
 function styleForTheme(theme: Theme): ChartStyle {
   const base = theme.colors.borderMuted;
   const accent = theme.colors.accent;
-  const levels = [
-    base,
-    mixColors(base, accent, 0.28, "oklch"),
-    mixColors(base, accent, 0.5, "oklch"),
-    mixColors(base, accent, 0.74, "oklch"),
-    mixColors(base, accent, 0.96, "oklch"),
-  ];
+  const black = rgbColor(0, 0, 0);
+  const white = rgbColor(255, 255, 255);
+  const levels = theme.appearance === "dark"
+    ? [
+        base,
+        mixColors(accent, black, 0.55, "oklch"),
+        mixColors(accent, black, 0.25, "oklch"),
+        accent,
+        mixColors(accent, white, 0.45, "oklch"),
+      ]
+    : [
+        base,
+        mixColors(accent, white, 0.7, "oklch"),
+        mixColors(accent, white, 0.35, "oklch"),
+        accent,
+        mixColors(accent, black, 0.35, "oklch"),
+      ];
   return {
     accent: (text) => theme.fg("accent", text),
     text: (text) => theme.fg("text", text),
