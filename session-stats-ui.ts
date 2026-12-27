@@ -18,18 +18,13 @@ import {
   createDemoStatsScan,
   localDateKey,
   scanSessionStats,
-  type HeatmapMetric,
   type PeriodStats,
   type ScanStatsResult,
   type TimelineBucket,
-  type TimelineMetric,
 } from "./session-analytics.ts";
 import type { SessionKitPaths } from "./session-core.ts";
 import {
   heatmapGrid,
-  nextHeatmapMetric,
-  nextTimelineMetric,
-  nextTimelineRange,
   renderErrorPanel,
   renderHeatmapBody,
   renderLoadingPanel,
@@ -43,6 +38,15 @@ import {
   type StatsClickTarget,
   type StatsTab,
 } from "./session-charts.ts";
+import {
+  createStatsViewState,
+  cycleStatsMetric,
+  cycleStatsRange,
+  handleStatsMouse,
+  moveStatsBucket,
+  selectStatsTab,
+  type StatsViewState,
+} from "./session-stats-state.ts";
 
 export type SessionStatsComponentOptions = {
   tui: TUI;
@@ -110,18 +114,13 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let errorMessage = "";
   let scan: ScanStatsResult | undefined;
   let clickTargets: StatsClickTarget[] = [];
-
-  let tab: StatsTab = "heatmap";
-  let heatmapMetric: HeatmapMetric = "tokens";
-  let analyticsRange: HeatmapRange = 365;
-  let timelineMetric: TimelineMetric = "tokens";
-  let timelineSelectedIndex = 52;
+  let view: StatsViewState = createStatsViewState();
 
   const periodCache = new Map<string, PeriodStats>();
   const bucketCache = new Map<string, TimelineBucket[]>();
 
   function activateTab(next: StatsTab): void {
-    tab = next;
+    view = selectStatsTab(view, next);
   }
 
   function clearCaches(): void {
@@ -143,16 +142,16 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   }
 
   function getBuckets(): TimelineBucket[] {
-    const key = `${analyticsRange}|${timelineMetric}`;
+    const key = `${view.range}|${view.timelineMetric}`;
     const cached = bucketCache.get(key);
     if (cached) return cached;
-    const startDay = addDays(today, -(analyticsRange - 1));
-    const bucketDays = bucketDaysForRange(analyticsRange);
+    const startDay = addDays(today, -(view.range - 1));
+    const bucketDays = bucketDaysForRange(view.range);
     const buckets = buildTimelineBuckets(scan?.sessions ?? [], {
       fromDay: startDay,
       toDay: today,
       bucketDays,
-      metric: timelineMetric,
+      metric: view.timelineMetric,
     });
     bucketCache.set(key, buckets);
     return buckets;
@@ -160,10 +159,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
 
   function bucketCount(range: HeatmapRange): number {
     return Math.ceil(range / bucketDaysForRange(range));
-  }
-
-  function clickTargetAt(event: TuiMouseEvent): StatsClickTarget | undefined {
-    return clickTargets.find((target) => event.y === target.y && event.x >= target.x1 && event.x < target.x2);
   }
 
   async function runScan(): Promise<void> {
@@ -176,7 +171,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         total = result.totalFiles;
         clearCaches();
         const buckets = getBuckets();
-        timelineSelectedIndex = Math.max(0, buckets.length - 1);
+        view = { ...view, timelineSelectedIndex: Math.max(0, buckets.length - 1) };
         tui.requestRender();
         return;
       }
@@ -201,7 +196,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       phase = "ready";
       clearCaches();
       const buckets = getBuckets();
-      timelineSelectedIndex = Math.max(0, buckets.length - 1);
+      view = { ...view, timelineSelectedIndex: Math.max(0, buckets.length - 1) };
       tui.requestRender();
     } catch (error) {
       if (disposed) return;
@@ -231,46 +226,48 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return renderErrorPanel({ width, style, message: errorMessage }).map((line) => truncateToWidth(line, width));
       }
       const chrome = renderStatsChrome({
-        activeTab: tab,
+        activeTab: view.tab,
         width,
         style,
       });
       let warningsLine: string | undefined;
-      const grid = heatmapGrid(today, width, analyticsRange);
+      const grid = heatmapGrid(today, width, view.range);
       const heatmapPeriod = getPeriod(grid.rangeStartDay, grid.rangeEndDay);
       const heatmapBody = renderHeatmapBody({
         today,
-        rangeDays: analyticsRange,
+        rangeDays: view.range,
         days: heatmapPeriod.daily,
-        metric: heatmapMetric,
+        metric: view.heatmapMetric,
         periodStats: heatmapPeriod,
         width,
         style,
       });
-      const startDay = addDays(today, -(analyticsRange - 1));
+      const startDay = addDays(today, -(view.range - 1));
       const buckets = getBuckets();
-      if (timelineSelectedIndex < 0) timelineSelectedIndex = 0;
-      if (timelineSelectedIndex >= buckets.length) timelineSelectedIndex = Math.max(0, buckets.length - 1);
+      if (view.timelineSelectedIndex < 0 || view.timelineSelectedIndex >= buckets.length) {
+        view = { ...view, timelineSelectedIndex: Math.max(0, buckets.length - 1) };
+      }
+      const selectedIndex = view.timelineSelectedIndex;
       const timelinePeriod = getPeriod(startDay, today);
-      const bucket = buckets[timelineSelectedIndex];
+      const bucket = buckets[selectedIndex];
       const selectedStats = bucket ? getPeriod(bucket.fromDay, bucket.toDay) : timelinePeriod;
       const timelineBody = renderTimelineBody({
         today,
-        rangeDays: analyticsRange,
-        metric: timelineMetric,
+        rangeDays: view.range,
+        metric: view.timelineMetric,
         buckets,
-        selectedIndex: timelineSelectedIndex,
+        selectedIndex,
         periodStats: timelinePeriod,
         selectedStats,
         width,
         style,
       });
       const aligned = alignBodyHeights(heatmapBody, timelineBody);
-      const body = tab === "heatmap" ? aligned.heatmap : aligned.timeline;
+      const body = view.tab === "heatmap" ? aligned.heatmap : aligned.timeline;
       if (scan && scan.skippedFiles > 0) {
         warningsLine = style.warning(` ${scan.skippedFiles} file${scan.skippedFiles === 1 ? "" : "s"} skipped during scan`);
       }
-      const footer = renderStatsFooter({ activeTab: tab, width, style });
+      const footer = renderStatsFooter({ activeTab: view.tab, width, style });
       const lines = [
         ...chrome,
         ...body,
@@ -281,28 +278,14 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       return lines;
     },
     handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-      if (phase !== "ready" || event.button !== "left") return undefined;
-      if (event.type === "press") {
-        return clickTargetAt(event) ? { handled: true, render: false } : undefined;
-      }
-      if (event.type !== "click") return undefined;
-      const hit = clickTargetAt(event);
-      if (!hit) return undefined;
-      if (hit.kind === "main") {
-        if (tab === hit.tab) return { handled: true, render: false };
-        activateTab(hit.tab);
+      if (phase !== "ready") return undefined;
+      const result = handleStatsMouse(view, clickTargets, event);
+      if (!result) return undefined;
+      if (result.render) {
+        view = result.state;
         tui.requestRender();
-        return { handled: true };
       }
-      if (tab === "heatmap") {
-        if (heatmapMetric === hit.metric) return { handled: true, render: false };
-        heatmapMetric = hit.metric;
-      } else {
-        if (timelineMetric === hit.metric) return { handled: true, render: false };
-        timelineMetric = hit.metric;
-      }
-      tui.requestRender();
-      return { handled: true };
+      return { handled: result.handled, render: result.render };
     },
     invalidate(): void {
       // Rendering is computed per frame; derived period data is cached by date range.
@@ -325,7 +308,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return;
       }
       if (matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
-        activateTab(tab === "heatmap" ? "timeline" : "heatmap");
+        activateTab(view.tab === "heatmap" ? "timeline" : "heatmap");
         tui.requestRender();
         return;
       }
@@ -340,30 +323,24 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return;
       }
       if (data === "m") {
-        if (tab === "heatmap") {
-          heatmapMetric = nextHeatmapMetric(heatmapMetric);
-        } else {
-          timelineMetric = nextTimelineMetric(timelineMetric);
-        }
+        view = cycleStatsMetric(view);
         tui.requestRender();
         return;
       }
       if (data === "r") {
-        analyticsRange = nextTimelineRange(analyticsRange);
-        timelineSelectedIndex = bucketCount(analyticsRange) - 1;
+        view = cycleStatsRange(view, bucketCount);
         tui.requestRender();
         return;
       }
 
-      if (tab === "timeline") {
-        if (matchesKey(data, "left")) {
-          timelineSelectedIndex = Math.max(0, timelineSelectedIndex - 1);
-        } else if (matchesKey(data, "right")) {
-          timelineSelectedIndex = Math.min(bucketCount(analyticsRange) - 1, timelineSelectedIndex + 1);
-        } else {
-          return;
+      if (view.tab === "timeline") {
+        if (matchesKey(data, "left") || matchesKey(data, "right")) {
+          const next = moveStatsBucket(view, matchesKey(data, "left") ? -1 : 1, bucketCount);
+          if (next !== view) {
+            view = next;
+            tui.requestRender();
+          }
         }
-        tui.requestRender();
       }
     },
   };

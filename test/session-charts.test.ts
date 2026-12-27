@@ -262,7 +262,7 @@ describe("session stats rendering", () => {
     assert.ok(!metricLine!.includes("Activity"));
     assert.ok(metricLine!.endsWith("m metric"));
     assert.ok(text.includes("1y · Dec 27, 2025 – Dec 26, 2026"));
-    // Two centered columns under the heatmap.
+    // Three centered stat columns under the heatmap.
     assert.ok(text.includes("sessions 4"));
     assert.ok(text.includes("folders 1"));
     assert.ok(text.includes("prompts 6"));
@@ -434,7 +434,7 @@ describe("session stats rendering", () => {
     }
   });
 
-  it("renders timeline summaries, bars, buckets, breakdowns, and honesty notes", () => {
+  it("renders timeline tabs, chart, selected-bucket stats, and honesty notes", () => {
     const start = addDays(today, -29);
     const totalsFixture = totals({
       sessions: 42,

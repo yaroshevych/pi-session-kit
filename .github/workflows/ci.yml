@@ -16,5 +16,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y zip unzip
       - name: Install Pi CLI
         run: npm install --global @earendil-works/pi-coding-agent
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
       - name: Run tests
         run: npm test

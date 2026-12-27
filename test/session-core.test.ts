@@ -233,6 +233,38 @@ describe("session-core with a synthetic home", () => {
     assert.equal(usage.totalTokens, 165);
   });
 
+  it("flushes trailing Codex token usage to the last assistant message", async () => {
+    const cwd = "/work/codex-trailing";
+    const source = await sandbox.writeCodexSession({
+      cwd,
+      name: "trailing.jsonl",
+      mtime: daysAgo(1),
+      lines: [
+        { type: "session_meta", payload: { cwd } },
+        { type: "response_item", timestamp: "2026-01-01T00:00:00.000Z", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] } },
+        { type: "response_item", timestamp: "2026-01-01T00:00:05.000Z", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "hi" }] } },
+        {
+          type: "event_msg",
+          timestamp: "2026-01-01T00:00:06.000Z",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: { input_tokens: 50, cached_input_tokens: 10, output_tokens: 5, total_tokens: 55 },
+              last_token_usage: { input_tokens: 50, cached_input_tokens: 10, output_tokens: 5, total_tokens: 55 },
+            },
+          },
+        },
+      ],
+    });
+    const destination = await convertExternalSession(source, "codex", sandbox.paths);
+    assert.ok(destination);
+    const entries = (await readFile(destination, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(entries[2].message.usage.input, 40);
+    assert.equal(entries[2].message.usage.output, 5);
+    assert.equal(entries[2].message.usage.cacheRead, 10);
+    assert.equal(entries[2].message.usage.totalTokens, 55);
+  });
+
   it("skips external sessions with no messages", async () => {
     const source = await sandbox.writeClaudeSession({ cwd: "/work/empty", name: "empty.jsonl", lines: [] });
     assert.equal(await convertExternalSession(source, "claude", sandbox.paths), undefined);

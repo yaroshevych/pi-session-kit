@@ -65,9 +65,10 @@ Imports preserve conversation text, timestamps, working directories, and support
 
 ```bash
 npm test
+npm run typecheck
 ```
 
-Requires Node.js 26+. End-to-end tests require Pi on `PATH`.
+Requires Node.js 26+. Typecheck requires dev dependencies (`npm install`). End-to-end tests require Pi on `PATH`.
 
 ## License
 

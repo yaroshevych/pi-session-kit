@@ -198,6 +198,16 @@ describe("e2e: pi with a fake agent dir and session dir", () => {
     const response = await promptResponse;
     assert.equal(response.success, true);
     assert.equal(response.data.disposition, "handled");
+
+    const demoPrompt = pi.prompt("/session-stats demo");
+    const demoNotification = await pi.waitForNotification(
+      (message) => message.includes("Session stats demo requires interactive UI."),
+      5000,
+    );
+    assert.equal(demoNotification.notifyType, "warning");
+    const demoResponse = await demoPrompt;
+    assert.equal(demoResponse.success, true);
+    assert.equal(demoResponse.data.disposition, "handled");
     await pi.close();
   });
 
