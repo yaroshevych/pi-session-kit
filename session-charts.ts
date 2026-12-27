@@ -21,7 +21,7 @@ export type ChartStyle = {
   warning(text: string): string;
   error(text: string): string;
   inverse(text: string): string;
-  tab(active: boolean, text: string, focused?: boolean): string;
+  tab(active: boolean, text: string): string;
   heat(level: number, text: string): string;
   selected(text: string): string;
   bar(selected: boolean, text: string): string;
@@ -46,7 +46,6 @@ export type HeatmapGrid = {
 
 export type StatsChromeOptions = {
   activeTab: StatsTab;
-  focusedTab?: StatsTab | null;
   width: number;
   style: ChartStyle;
 };
@@ -56,7 +55,6 @@ export type HeatmapBodyOptions = {
   rangeDays: HeatmapRange;
   days: Record<string, DayMetrics>;
   metric: HeatmapMetric;
-  focusedMetric?: HeatmapMetric | null;
   periodStats: PeriodStats;
   width: number;
   style: ChartStyle;
@@ -66,7 +64,6 @@ export type TimelineBodyOptions = {
   today: string;
   rangeDays: 7 | 30 | 90 | 365;
   metric: TimelineMetric;
-  focusedMetric?: HeatmapMetric | null;
   buckets: TimelineBucket[];
   selectedIndex: number;
   periodStats: PeriodStats;
@@ -490,13 +487,13 @@ function trims(line: string): string {
   return line.replace(/[ \t]+$/u, "");
 }
 
-function tabPart(active: boolean, focused: boolean, label: string, style: ChartStyle): DisplayPart {
+function tabPart(active: boolean, label: string, style: ChartStyle): DisplayPart {
   const button = ` ${label} `;
-  return { plain: button, styled: style.tab(active, button, focused) };
+  return { plain: button, styled: style.tab(active, button) };
 }
 
-function renderMetricBar(metric: TimelineMetric, focusedMetric: HeatmapMetric | null, width: number, style: ChartStyle): string {
-  const metricTabs = HEATMAP_METRICS.map((m) => tabPart(m === metric, focusedMetric === m, HEATMAP_LABELS[m], style));
+function renderMetricBar(metric: TimelineMetric, width: number, style: ChartStyle): string {
+  const metricTabs = HEATMAP_METRICS.map((m) => tabPart(m === metric, HEATMAP_LABELS[m], style));
   const leftPlain = metricTabs.map((part) => part.plain).join("");
   const leftStyled = metricTabs.map((part) => part.styled).join("");
 
@@ -507,9 +504,8 @@ function renderMetricBar(metric: TimelineMetric, focusedMetric: HeatmapMetric | 
   if (leftPlain.length <= leftMax) {
     leftPart = { plain: leftPlain, styled: leftStyled };
   } else {
-    const active = HEATMAP_METRICS.includes(metric as HeatmapMetric) ? metric as HeatmapMetric : "tokens";
-    const barMetric = focusedMetric ?? active;
-    const activeTab = tabPart(barMetric === metric, true, HEATMAP_LABELS[barMetric], style);
+    const activeMetric = HEATMAP_METRICS.includes(metric as HeatmapMetric) ? metric as HeatmapMetric : "tokens";
+    const activeTab = tabPart(true, HEATMAP_LABELS[activeMetric], style);
     const compactPlain = activeTab.plain;
     if (compactPlain.length <= leftMax) {
       leftPart = { plain: compactPlain, styled: activeTab.styled };
@@ -541,7 +537,6 @@ function renderRangeLine(rangeText: string, width: number, style: ChartStyle): s
 
 export function renderStatsChrome(options: StatsChromeOptions): string[] {
   const { activeTab, width, style } = options;
-  const focusedTab = options.focusedTab ?? null;
   const title: DisplayPart = {
     plain: "Session-kit stats",
     styled: style.bold(style.accent("Session-kit stats")),
@@ -552,8 +547,8 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
   };
   const titleLine = clampAnsi(joinLeftRight(title, closeHint, width, style), width);
 
-  const heatmapTab = tabPart(activeTab === "heatmap", focusedTab === "heatmap", "1 Heatmap", style);
-  const timelineTab = tabPart(activeTab === "timeline", focusedTab === "timeline", "2 Timeline", style);
+  const heatmapTab = tabPart(activeTab === "heatmap", "1 Heatmap", style);
+  const timelineTab = tabPart(activeTab === "timeline", "2 Timeline", style);
   const tabsPlain = `${heatmapTab.plain}${timelineTab.plain}`;
   const tabs = `${heatmapTab.styled}${timelineTab.styled}`;
   const switchHint: DisplayPart = {
@@ -565,17 +560,12 @@ export function renderStatsChrome(options: StatsChromeOptions): string[] {
   return [rule, titleLine, rule, tabsLine];
 }
 
-export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle; focusRow?: "main" | "sub" | "chart" }): string[] {
+export function renderStatsFooter(options: { activeTab: StatsTab; width: number; style: ChartStyle }): string[] {
   const { activeTab, width, style } = options;
-  const focusRow = options.focusRow ?? "main";
   if (activeTab === "heatmap") {
     return ["", style.rule("─".repeat(Math.max(1, width)))];
   }
-  const pairs: Array<[string, string]> = focusRow === "main"
-    ? [["←→", "tabs"], ["enter", "open"], ["↓", "content"]]
-    : focusRow === "chart"
-      ? [["←→", "bucket"], ["↑", "metric"]]
-      : [["←→", "metric"], ["enter", "select"], ["↑", "tabs"], ["↓", "bucket"]];
+  const pairs: Array<[string, string]> = [["←→", "bucket"]];
   const formatPair = (key: string, label: string): string => `${style.bold(style.text(key))} ${style.muted(label)}`;
   const chosen: Array<[string, string]> = [];
   let plainLength = 1;
@@ -592,6 +582,41 @@ export function renderStatsFooter(options: { activeTab: StatsTab; width: number;
   return ["", clampAnsi(styled, width), style.rule("─".repeat(Math.max(1, width)))];
 }
 
+export type StatsClickTarget =
+  | { kind: "main"; tab: StatsTab; y: number; x1: number; x2: number }
+  | { kind: "metric"; metric: HeatmapMetric; y: number; x1: number; x2: number };
+
+function plainForClick(line: string): string {
+  return line.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
+}
+
+function findButtonSpan(plainLine: string, label: string): { x1: number; x2: number } | undefined {
+  const button = ` ${label} `;
+  const start = plainLine.indexOf(button);
+  if (start < 0) return undefined;
+  return { x1: start, x2: start + button.length };
+}
+
+export function statsClickTargets(lines: string[]): StatsClickTarget[] {
+  const targets: StatsClickTarget[] = [];
+  if (lines.length < 4) return targets;
+  const tabsLine = plainForClick(lines[3]);
+  for (const [tab, label] of [["heatmap", "1 Heatmap"], ["timeline", "2 Timeline"]] as const) {
+    const span = findButtonSpan(tabsLine, label);
+    if (span) targets.push({ kind: "main", tab, y: 3, ...span });
+  }
+  if (lines.length > 5) {
+    const metricLine = plainForClick(lines[5]);
+    if (metricLine.includes("m metric")) {
+      for (const metric of HEATMAP_METRICS) {
+        const span = findButtonSpan(metricLine, HEATMAP_LABELS[metric]);
+        if (span) targets.push({ kind: "metric", metric, y: 5, ...span });
+      }
+    }
+  }
+  return targets;
+}
+
 function heatCellStyle(level: number, char: string, style: ChartStyle): string {
   return style.heat(level, char);
 }
@@ -602,8 +627,7 @@ export function renderHeatmapBody(options: HeatmapBodyOptions): string[] {
   const lines: string[] = [];
   lines.push("");
 
-  const focusedMetric = options.focusedMetric ?? null;
-  lines.push(renderMetricBar(metric, focusedMetric, width, style));
+  lines.push(renderMetricBar(metric, width, style));
   lines.push("");
   lines.push("");
 
@@ -701,7 +725,7 @@ export function renderTimelineBody(options: TimelineBodyOptions): string[] {
 
   const lines: string[] = [];
   lines.push("");
-  lines.push(renderMetricBar(metric, options.focusedMetric ?? null, width, style));
+  lines.push(renderMetricBar(metric, width, style));
   lines.push("");
   lines.push("");
 

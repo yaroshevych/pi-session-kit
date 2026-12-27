@@ -1,5 +1,14 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { mixColors, matchesKey, truncateToWidth, type Component, type KeybindingsManager, type TUI } from "@earendil-works/pi-tui";
+import {
+  mixColors,
+  matchesKey,
+  truncateToWidth,
+  type Component,
+  type KeybindingsManager,
+  type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+} from "@earendil-works/pi-tui";
 import {
   addDays,
   aggregatePeriod,
@@ -18,7 +27,6 @@ import {
   heatmapGrid,
   nextHeatmapMetric,
   nextHeatmapRange,
-  previousHeatmapMetric,
   nextTimelineMetric,
   nextTimelineRange,
   renderErrorPanel,
@@ -27,8 +35,10 @@ import {
   renderStatsChrome,
   renderStatsFooter,
   renderTimelineBody,
+  statsClickTargets,
   type ChartStyle,
   type HeatmapRange,
+  type StatsClickTarget,
   type StatsTab,
 } from "./session-charts.ts";
 
@@ -59,9 +69,8 @@ function styleForTheme(theme: Theme): ChartStyle {
     warning: (text) => theme.fg("warning", text),
     error: (text) => theme.fg("error", text),
     inverse: (text) => theme.inverse(text),
-    tab: (active, text, focused = false) => {
+    tab: (active, text) => {
       if (active) return theme.style(text, { fg: "text", bg: "selectedBg", bold: true });
-      if (focused) return theme.style(text, { fg: "warning", bold: true });
       return theme.fg("muted", text);
     },
     heat: (level, text) => {
@@ -86,11 +95,9 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
   let total = 0;
   let errorMessage = "";
   let scan: ScanStatsResult | undefined;
+  let clickTargets: StatsClickTarget[] = [];
 
   let tab: StatsTab = "heatmap";
-  let focusRow: "main" | "sub" | "chart" = "main";
-  let focusedMainTab: StatsTab = "heatmap";
-  let focusedMetric: HeatmapMetric = "tokens";
   let heatmapMetric: HeatmapMetric = "tokens";
   let heatmapRange: HeatmapRange = 365;
   let timelineMetric: TimelineMetric = "tokens";
@@ -102,8 +109,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
 
   function activateTab(next: StatsTab): void {
     tab = next;
-    focusedMainTab = next;
-    focusedMetric = next === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
   }
 
   function clearCaches(): void {
@@ -142,6 +147,10 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
 
   function bucketCount(range: 7 | 30 | 90 | 365): number {
     return Math.ceil(range / bucketDaysForRange(range));
+  }
+
+  function clickTargetAt(event: TuiMouseEvent): StatsClickTarget | undefined {
+    return clickTargets.find((target) => event.y === target.y && event.x >= target.x1 && event.x < target.x2);
   }
 
   async function runScan(): Promise<void> {
@@ -189,14 +198,15 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
     render(width: number): string[] {
       const style = styleForTheme(theme);
       if (phase === "loading") {
+        clickTargets = [];
         return renderLoadingPanel({ width, style, completed, total }).map((line) => truncateToWidth(line, width));
       }
       if (phase === "error") {
+        clickTargets = [];
         return renderErrorPanel({ width, style, message: errorMessage }).map((line) => truncateToWidth(line, width));
       }
       const chrome = renderStatsChrome({
         activeTab: tab,
-        focusedTab: focusRow === "main" ? focusedMainTab : null,
         width,
         style,
       });
@@ -210,7 +220,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
           rangeDays: heatmapRange,
           days: period.daily,
           metric: heatmapMetric,
-          focusedMetric: focusRow === "sub" ? focusedMetric : null,
           periodStats: period,
           width,
           style,
@@ -227,7 +236,6 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
           today,
           rangeDays: timelineRange,
           metric: timelineMetric,
-          focusedMetric: focusRow === "sub" ? focusedMetric : null,
           buckets,
           selectedIndex: timelineSelectedIndex,
           periodStats: period,
@@ -239,14 +247,39 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       if (scan && scan.skippedFiles > 0) {
         warningsLine = style.warning(` ${scan.skippedFiles} file${scan.skippedFiles === 1 ? "" : "s"} skipped during scan`);
       }
-      const footer = renderStatsFooter({ activeTab: tab, width, style, focusRow });
+      const footer = renderStatsFooter({ activeTab: tab, width, style });
       const lines = [
         ...chrome,
         ...body,
         ...(warningsLine ? ["", warningsLine] : []),
         ...footer,
-      ];
-      return lines.map((line) => truncateToWidth(line, width));
+      ].map((line) => truncateToWidth(line, width));
+      clickTargets = statsClickTargets(lines);
+      return lines;
+    },
+    handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+      if (phase !== "ready" || event.button !== "left") return undefined;
+      if (event.type === "press") {
+        return clickTargetAt(event) ? { handled: true, render: false } : undefined;
+      }
+      if (event.type !== "click") return undefined;
+      const hit = clickTargetAt(event);
+      if (!hit) return undefined;
+      if (hit.kind === "main") {
+        if (tab === hit.tab) return { handled: true, render: false };
+        activateTab(hit.tab);
+        tui.requestRender();
+        return { handled: true };
+      }
+      if (tab === "heatmap") {
+        if (heatmapMetric === hit.metric) return { handled: true, render: false };
+        heatmapMetric = hit.metric;
+      } else {
+        if (timelineMetric === hit.metric) return { handled: true, render: false };
+        timelineMetric = hit.metric;
+      }
+      tui.requestRender();
+      return { handled: true };
     },
     invalidate(): void {
       // Rendering is computed per frame; derived period data is cached by date range.
@@ -286,10 +319,8 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
       if (data === "m") {
         if (tab === "heatmap") {
           heatmapMetric = nextHeatmapMetric(heatmapMetric);
-          focusedMetric = heatmapMetric;
         } else {
           timelineMetric = nextTimelineMetric(timelineMetric);
-          focusedMetric = timelineMetric as HeatmapMetric;
         }
         tui.requestRender();
         return;
@@ -306,46 +337,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
         return;
       }
 
-      if (matchesKey(data, "up")) {
-        if (focusRow === "chart") {
-          focusRow = "sub";
-          tui.requestRender();
-        } else if (focusRow === "sub") {
-          focusRow = "main";
-          focusedMainTab = tab;
-          focusedMetric = tab === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
-          tui.requestRender();
-        }
-        return;
-      }
-      if (matchesKey(data, "down")) {
-        if (focusRow === "main") {
-          focusRow = "sub";
-          focusedMetric = tab === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
-          tui.requestRender();
-        } else if (focusRow === "sub" && tab === "timeline") {
-          focusRow = "chart";
-          tui.requestRender();
-        }
-        return;
-      }
-
-      if (focusRow === "main") {
-        if (matchesKey(data, "left") || matchesKey(data, "right")) {
-          focusedMainTab = focusedMainTab === "heatmap" ? "timeline" : "heatmap";
-          tui.requestRender();
-          return;
-        }
-        if (matchesKey(data, "enter")) {
-          activateTab(focusedMainTab);
-          focusRow = "sub";
-          focusedMetric = tab === "heatmap" ? heatmapMetric : timelineMetric as HeatmapMetric;
-          tui.requestRender();
-        }
-        return;
-      }
-
-      if (focusRow === "chart") {
+      if (tab === "timeline") {
         if (matchesKey(data, "left")) {
           timelineSelectedIndex = Math.max(0, timelineSelectedIndex - 1);
         } else if (matchesKey(data, "right")) {
@@ -354,23 +346,7 @@ export function createSessionStatsComponent(options: SessionStatsComponentOption
           return;
         }
         tui.requestRender();
-        return;
       }
-
-      if (matchesKey(data, "left")) {
-        focusedMetric = previousHeatmapMetric(focusedMetric);
-      } else if (matchesKey(data, "right")) {
-        focusedMetric = nextHeatmapMetric(focusedMetric);
-      } else if (matchesKey(data, "enter")) {
-        if (tab === "heatmap") {
-          heatmapMetric = focusedMetric;
-        } else {
-          timelineMetric = focusedMetric;
-        }
-      } else {
-        return;
-      }
-      tui.requestRender();
     },
   };
 }

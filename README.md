@@ -45,7 +45,7 @@ Open the analytics screen with `/session-stats` or choose **Session stats...** f
 - **Heatmap**: a 1 year activity grid by default, with 30 day, 90 day, and 1 year ranges and second-level metric tabs for tokens, sessions, prompts, and tool calls. Under the grid, three centered columns show sessions, folders, prompts, tools, tokens, input, output, cache, max streak, max session, peak day, and most in a day for the displayed range. Use `r` to change range, `m` to change metric, and `Tab` (or `1`/`2`) to switch tabs.
 - **Timeline**: 7, 30, 90 day, or 1 year activity bars with the same metric tabs as the heatmap, a centered date line, a centered chart, and summary totals. Use `r` to change range and `m` to change metric.
 
-Keyboard focus works on the tab bars: `←→` moves focus, `Enter` selects, `↓` moves from the main tabs into the metric bar (on the timeline, `↓` again moves to bucket selection), `↑` returns, and `Esc` closes.
+Keyboard shortcuts: `Tab` switches between heatmap and timeline, `1` and `2` jump to a tab, `m` changes the metric, `r` changes the range, and on the timeline `←→` inspects buckets. `Esc` closes. In fullscreen mode, click a main tab or metric tab to select it.
 
 Analysis is local and read-only. It reads uncompressed and archived Pi session JSONL files, attributes events to their event dates, and avoids double-counting restored copies, duplicate imports, and copied fork history. Copied fork history is reported separately rather than mixed into recorded totals.
 
